@@ -123,7 +123,13 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 }
 
 const targetIds = new Set(targets.map((p) => p.id))
-const pending = targets.filter((p) => !(useResume && stateItems.has(p.id)))
+const pending = targets.filter((p) => {
+  if (!(useResume && stateItems.has(p.id))) return true
+  if (args.retryNonR2) {
+    return stateItems.get(p.id)?.image_status !== 'r2_verified'
+  }
+  return false
+})
 const alreadyDone = targets.length - pending.length
 
 if (pending.length === 0) {
@@ -187,6 +193,20 @@ printReport(output, {
 
 // ── 单条处理 ───────────────────────────────────────────────────────
 
+function buildImageCandidates(rawUrl) {
+  if (!rawUrl) return []
+  const list = []
+  const uniqloMatch = rawUrl.match(/^(https?:\/\/www\.uniqlo\.cn\/hmall\/test\/[^/]+)\/chip\/\d+\/(COL\d+)\.jpg$/i)
+  if (uniqloMatch) {
+    list.push(`${uniqloMatch[1]}/sku/561/${uniqloMatch[2]}.jpg`)
+    list.push(`${uniqloMatch[1]}/main/first/561/1.jpg`)
+  }
+  const encoded = /[^\x20-\x7e]/.test(rawUrl) ? encodeURI(rawUrl) : rawUrl
+  if (!list.includes(encoded)) list.push(encoded)
+  if (encoded !== rawUrl && !list.includes(rawUrl)) list.push(rawUrl)
+  return list
+}
+
 async function processProduct(product) {
   const itemStartedAt = Date.now()
   const id = product.id
@@ -195,10 +215,23 @@ async function processProduct(product) {
   const tokens = brandTokens(product.brand)
   const reasons = []
 
-  let final = await probeImage(originalImage, tokens)
+  const candidates = buildImageCandidates(originalImage)
+  let final = { ok: false, reason: 'empty_url' }
   let source = 'enriched'
   let usedUrl = originalImage
   let referer
+
+  for (const candidateUrl of candidates) {
+    const res = await probeImage(candidateUrl, tokens)
+    final = res
+    usedUrl = candidateUrl
+    if (res.ok) {
+      if (candidateUrl !== originalImage) {
+        source = 'enriched_upgraded'
+      }
+      break
+    }
+  }
 
   if (!final.ok) {
     reasons.push(final.reason)
@@ -655,7 +688,11 @@ function sanitizeFilename(value) {
 // ── R2 / SigV4 ─────────────────────────────────────────────────────
 
 function readR2Config() {
+  const viaWrangler = process.env.R2_UPLOAD_VIA_WRANGLER === '1'
+  const wranglerBin = process.env.WRANGLER_BIN || 'wrangler'
   const config = {
+    viaWrangler,
+    wranglerBin,
     accountId: process.env.R2_ACCOUNT_ID || '',
     accessKeyId: process.env.R2_ACCESS_KEY_ID || '',
     secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || '',
@@ -664,9 +701,11 @@ function readR2Config() {
     // 仅用于本地 mock / MinIO 等 S3 兼容端点的联调；不设置时走 Cloudflare 官方地址
     endpoint: (process.env.R2_ENDPOINT || '').replace(/\/+$/, ''),
   }
-  config.configured = Boolean(
-    config.accountId && config.accessKeyId && config.secretAccessKey && config.bucket && config.publicBaseUrl,
-  )
+  config.configured = viaWrangler
+    ? Boolean(config.bucket && config.publicBaseUrl)
+    : Boolean(
+        config.accountId && config.accessKeyId && config.secretAccessKey && config.bucket && config.publicBaseUrl,
+      )
   return config
 }
 
@@ -690,10 +729,37 @@ function encodeRfc3986(value) {
  * - payload hash 用 body 的 sha256
  */
 async function uploadToR2(id, buffer) {
+  const objectKey = `sku/${id}.webp`
+  if (r2.viaWrangler) {
+    const tmpFile = join(TMP_DIR, `upload-${sanitizeFilename(id)}-${process.pid}-${Date.now()}.webp`)
+    await writeFile(tmpFile, buffer)
+    try {
+      await execFileAsync(
+        r2.wranglerBin,
+        [
+          'r2',
+          'object',
+          'put',
+          `${r2.bucket}/${objectKey}`,
+          '--file',
+          tmpFile,
+          '--content-type',
+          'image/webp',
+          '--cache-control',
+          'public, max-age=31536000, immutable',
+          '--remote',
+        ],
+        { timeout: 60_000, cwd: join(ROOT, 'worker') },
+      )
+      return `${r2.publicBaseUrl}/${objectKey}`
+    } finally {
+      await cleanupQuietly(tmpFile, { force: true })
+    }
+  }
+
   const endpoint = r2.endpoint || `https://${r2.accountId}.r2.cloudflarestorage.com`
   const endpointUrl = new URL(endpoint)
   const host = endpointUrl.host
-  const objectKey = `sku/${id}.webp`
   const prefix = endpointUrl.pathname.replace(/\/+$/, '')
   const canonicalUri = `${prefix}/${encodeRfc3986(r2.bucket)}/${objectKey.split('/').map(encodeRfc3986).join('/')}`
   const url = `${endpointUrl.origin}${canonicalUri}`
@@ -922,6 +988,7 @@ function parseArgs(argv) {
     limit: 0,
     concurrency: 8,
     resume: false,
+    retryNonR2: false,
     force: false,
     help: false,
   }
@@ -930,6 +997,7 @@ function parseArgs(argv) {
     if (arg === '--audit-only') parsed.auditOnly = true
     else if (arg === '--dry-run') parsed.dryRun = true
     else if (arg === '--resume') parsed.resume = true
+    else if (arg === '--retry-non-r2') parsed.retryNonR2 = true
     else if (arg === '--force') parsed.force = true
     else if (arg === '--help' || arg === '-h') parsed.help = true
     else if (arg.startsWith('--limit=')) parsed.limit = parsePositive(arg, 'limit', 0)

@@ -102,6 +102,13 @@ const BRAND_ALIASES: Record<string, string[]> = {
   石头: ['roborock'],
   追觅: ['dreame'],
   科沃斯: ['ecovacs'],
+  bosch: ['bosch', 'bsh'],
+  xiaomi: ['xiaomi', 'mi'],
+  'the north face': ['thenorthface'],
+  lg: ['lg'],
+  'ge appliances': ['geappliances', 'bigcommerce'],
+  thuma: ['thuma', 'ctfassets'],
+  panasonic: ['panasonic', 'shopify'],
 }
 
 /** 手工放宽口子：确认干净、且不属于某个品牌官方的图床。默认空 —— 宁缺毋滥。 */

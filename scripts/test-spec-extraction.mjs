@@ -165,3 +165,162 @@ test('未核实商品不出徽章', () => {
 
   assert.equal(badges.length, 0)
 })
+
+test('服饰：MUJI 蓬松度达750 / 750高蓬松度 + 不易沾水 + 羽绒填充 + 表面料成分', () => {
+  const r1 = extractFor(
+    product({
+      name: '女式 不易沾水 羽绒夹克',
+      materials: '表面料:聚酯纤维100%,填充物:主体:鸭绒绒子 含量 90%',
+      craftsmanship: '使用蓬松度达750的羽绒制成，表面施加不易沾水工艺，小雨也可轻松应对。',
+    }),
+    { department: 'apparel' },
+  )
+  assert.equal(r1.specs.fill_power_fp, 750)
+  assert.equal(r1.specs.fill_type, 'duck_down')
+  assert.equal(r1.specs.fabric, '聚酯纤维100%')
+  assert.match(r1.weather_protection ?? '', /water_repellent/)
+  assert.match(r1.specs.season ?? '', /winter/)
+  assert.equal(r1.is_verified, 1)
+
+  const r2 = extractFor(
+    product({
+      name: '女式 轻量羽绒便携式 背心',
+      materials: '汉麻100%',
+      craftsmanship: '使用750高蓬松度的羽绒。',
+    }),
+    { department: 'apparel' },
+  )
+  assert.equal(r2.specs.fill_power_fp, 750)
+  assert.equal(r2.specs.fill_type, 'down')
+  assert.equal(r2.specs.fabric, '汉麻100%')
+  assert.equal(r2.is_verified, 1)
+})
+
+test('服饰：科技面料 + 季节多标签 + 排除护肤品成分误抽', () => {
+  const r1 = extractFor(
+    product({
+      name: 'AIRism棉混纺T恤/短袖',
+      craftsmanship: '接触瞬间凉感，轻薄透气，四季皆宜。',
+    }),
+    { department: 'apparel' },
+  )
+  assert.equal(r1.specs.fabric, 'AIRism')
+  assert.match(r1.specs.season ?? '', /spring/)
+  assert.match(r1.specs.season ?? '', /summer/)
+  assert.match(r1.specs.season ?? '', /autumn/)
+  assert.match(r1.specs.season ?? '', /winter/)
+  assert.equal(r1.is_verified, 1)
+
+  const skincare = extractFor(
+    product({
+      name: '米糠发酵精华水',
+      materials: '成分：水、酵母菌/米糠发酵产物、丁二醇、甘油',
+    }),
+    { department: 'apparel' },
+  )
+  assert.equal(skincare.specs.fabric, undefined, '护肤品成分不得误抽为服饰面料')
+})
+
+test('家具：mm 换算 cm + 二维平面尺寸 + 床宽床长 + 主材质 + 组装', () => {
+  const mmDims = extractFor(
+    product({
+      name: '圆脚餐桌',
+      signature_specs: ['尺寸: 1500×800×750mm'],
+      materials: '白橡木实木',
+      craftsmanship: '免安装，开箱即用',
+    }),
+    { department: 'furniture' },
+  )
+  assert.deepEqual(mmDims.specs.dimensions_cm, { w: 150, d: 80, h: 75 })
+  assert.equal(mmDims.specs.primary_material, '白橡木')
+  assert.equal(mmDims.specs.assembly_required, false)
+
+  const bed = extractFor(
+    product({
+      name: 'HEMNES 汉尼斯',
+      signature_specs: ['床宽: 160 厘米', '床长: 200 厘米'],
+      materials: 'solid wood',
+      craftsmanship: 'Features simple, tool-free assembly with Japanese joinery',
+    }),
+    { department: 'furniture' },
+  )
+  assert.deepEqual(bed.specs.dimensions_cm, { w: 160, d: 200 })
+  assert.equal(bed.specs.primary_material, '实木')
+  assert.equal(bed.specs.capacity_or_size, '160×200cm床')
+  assert.equal(bed.specs.assembly_required, true)
+
+  const frame = extractFor(
+    product({
+      name: 'BILD 拜尔德',
+      signature_specs: ['宽度: 30 厘米', '高度: 40 厘米'],
+    }),
+    { department: 'furniture' },
+  )
+  assert.deepEqual(frame.specs.dimensions_cm, { w: 30, d: 40 })
+})
+
+test('家电：BTU 换算匹数 + Cu.Ft. 换算升 + 跳过 SKU 编号防误抽', () => {
+  const ac = extractFor(
+    product({
+      name: '10,000 BTU Window Air Conditioner with remote',
+      signature_specs: ['商品编号: bora-kfr-50l-eba1'],
+    }),
+    { department: 'appliance' },
+  )
+  assert.equal(ac.specs.cooling_capacity_hp, 1.1)
+  assert.equal(ac.specs.capacity_l_or_kg, undefined, '商品编号中的 -50l 不得误抽为容量')
+
+  const fridge = extractFor(
+    product({
+      name: 'GE Profile 23.1 Cu. Ft. Side-by-Side Refrigerator',
+      signature_specs: ['商品编号: PDW9200LBB'],
+    }),
+    { department: 'appliance' },
+  )
+  assert.equal(fridge.specs.capacity_l_or_kg, 654)
+})
+
+test('家居：316L 不锈钢不误抽为容量 + 升转毫升 + 洗护否定词拦截', () => {
+  const bottle = extractFor(
+    product({
+      name: '316L不锈钢保温杯 1.2L',
+      craftsmanship: '不可机洗，请勿放入洗碗机，可手洗。',
+    }),
+    { department: 'home_goods' },
+  )
+  assert.equal(bottle.specs.material, '316L不锈钢')
+  assert.equal(bottle.specs.capacity_ml, 1200)
+  assert.equal(bottle.specs.washable_or_care, 'hand_wash', '不可机洗/请勿放入洗碗机必须拦截')
+})
+
+test('数码：TB 存储换算 + 跨段分辨率刷新率 + 续航区间 + ANC 防误匹配 Appliance', () => {
+  const ssd = extractFor(
+    product({
+      name: 'Samsung 870 EVO 1TB SATA 2.5英寸 SSD 固态硬盘',
+      materials: 'personal-care/home-appliances',
+    }),
+    { department: 'digital' },
+  )
+  assert.equal(ssd.specs.storage_gb, 1024)
+  assert.equal(ssd.specs.screen_size_inch, undefined, '2.5英寸 SSD 不得误抽为屏幕尺寸')
+  assert.equal(ssd.specs.anc, undefined, 'home-appliances 中的 anc 子串不得误抽为降噪')
+
+  const monitor = extractFor(
+    product({
+      name: 'Samsung Odyssey QHD 电竞显示器',
+      craftsmanship: '支持 240Hz 高刷新率',
+    }),
+    { department: 'digital' },
+  )
+  assert.equal(monitor.specs.resolution_or_refresh, 'QHD 240Hz')
+
+  const speaker = extractFor(
+    product({
+      name: '便携式无线音箱',
+      craftsmanship: '续航时间2-10小时，Active Noise Cancellation',
+    }),
+    { department: 'digital' },
+  )
+  assert.equal(speaker.specs.battery_hours, 10)
+  assert.equal(speaker.specs.anc, true)
+})

@@ -558,6 +558,7 @@ async function runCatalogGrounded(
       pipeline: 'catalog_grounded',
       status: 'clarify',
       stage: 'clarify_slots',
+      quick_replies: ['外套/冲锋衣', '跑鞋/运动鞋', '沙发/床具', '耳机/显示器'],
       candidate_count: candidates.length,
       constraints_note: payload.constraints.note || undefined,
       ambient_note: ambient?.summary || undefined,
@@ -609,10 +610,12 @@ async function runCatalogGrounded(
       pipeline: 'catalog_grounded',
       status: outcome.status,
       stage: outcome.status === 'clarify' ? 'clarify_slots' : 'no_vector_match',
+      quick_replies: outcome.status === 'clarify' && outcome.quick_replies?.length ? outcome.quick_replies : undefined,
       model: llmResult?.provider,
       candidate_count: candidates.length,
       constraints_note: payload.constraints.note || undefined,
       ambient_note: ambient?.summary || undefined,
+      metrics,
     })
     writeEvent(event, 'done', { source: 'catalog_select' })
 

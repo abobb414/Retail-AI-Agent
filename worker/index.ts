@@ -284,7 +284,7 @@ class HttpError extends Error {
 const EMBEDDING_MODEL = "@cf/baai/bge-m3";
 const EMBEDDING_DIMENSIONS = 1024;
 const INGEST_BATCH_SIZE = 8;
-const VECTOR_TOP_K = 20;
+const VECTOR_TOP_K = 40;
 const LEXICAL_TOP_K = 120;
 /** 注入给模型 / 返回给前端的候选上限。超过 12 条只会稀释模型注意力。 */
 const MAX_CANDIDATES = 12;
@@ -985,9 +985,46 @@ export async function retrieveProductsForMessage(
     applyQualityBoost(product);
   }
 
-  return constrained
-    .sort((left, right) => right.rank_score - left.rank_score)
-    .slice(0, MAX_CANDIDATES);
+  const sorted = constrained.sort((left, right) => right.rank_score - left.rank_score);
+  const requestedBrands = profile.brands?.length ? profile.brands : (profile.brand ? [profile.brand] : []);
+  return diversifyByBrand(sorted, MAX_CANDIDATES, requestedBrands.length > 0 ? MAX_CANDIDATES : 4);
+}
+
+/**
+ * 品牌多样性打散：未指定品牌时，首轮每个品牌最多占 maxPerBrand 个坑位，
+ * 防止大品牌（MUJI/IKEA）霸屏 Top 12 导致其他品牌商品零曝光；若不足 maxCount 再按分数回填。
+ */
+function diversifyByBrand(
+  sorted: ProductContext[],
+  maxCount: number,
+  maxPerBrand: number,
+): ProductContext[] {
+  if (sorted.length <= maxCount || maxPerBrand >= maxCount) {
+    return sorted.slice(0, maxCount);
+  }
+
+  const picked: ProductContext[] = [];
+  const deferred: ProductContext[] = [];
+  const counts = new Map<string, number>();
+
+  for (const product of sorted) {
+    const key = normalizeText(product.brand || "unknown");
+    const count = counts.get(key) ?? 0;
+    if (count < maxPerBrand) {
+      picked.push(product);
+      counts.set(key, count + 1);
+      if (picked.length >= maxCount) return picked;
+    } else {
+      deferred.push(product);
+    }
+  }
+
+  for (const product of deferred) {
+    picked.push(product);
+    if (picked.length >= maxCount) break;
+  }
+
+  return picked;
 }
 
 /** RRF：把多路有序列表按名次融合。不依赖分数绝对值，适合异构检索源。 */
@@ -1278,7 +1315,8 @@ function productMatchesRequest(product: ProductContext, profile: RequestProfile,
 
   if (profile.specificIntent && !productMatchesSpecificIntent(product, profile.specificIntent)) return false;
 
-  if (profile.brand && !brandMatches(product.brand, profile.brand)) return false;
+  const requestedBrands = profile.brands?.length ? profile.brands : (profile.brand ? [profile.brand] : []);
+  if (requestedBrands.length && !requestedBrands.some((b) => brandMatches(product.brand, b))) return false;
 
   if (profile.gender && product.department === "apparel") {
     if (product.gender !== profile.gender && product.gender !== "unisex") return false;
@@ -1446,7 +1484,8 @@ function scoreProductForMessage(
 
   if (profile.department === product.department) score += 40;
   if (profile.productType === product.product_type) score += 80;
-  if (profile.brand && brandMatches(product.brand, profile.brand)) score += 35;
+  const scoreBrands = profile.brands?.length ? profile.brands : (profile.brand ? [profile.brand] : []);
+  if (scoreBrands.some((b) => brandMatches(product.brand, b))) score += 35;
   if (profile.gender && product.gender === profile.gender) score += 24;
   if (profile.budget !== null && product.price > 0) score += product.price <= profile.budget ? 18 : -80;
 

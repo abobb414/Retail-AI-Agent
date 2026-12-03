@@ -29,6 +29,8 @@ function getImageRequestHeaders(parsedUrl: URL) {
     headers.Referer = 'https://www.quanyou.com.cn/'
   } else if (hostname.endsWith('tcl.com')) {
     headers.Referer = 'https://www.tcl.com/'
+  } else if (hostname.endsWith('uniqlo.cn')) {
+    headers.Referer = 'https://www.uniqlo.cn/'
   }
 
   return headers

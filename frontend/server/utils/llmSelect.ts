@@ -48,6 +48,8 @@ export interface SelectionOutcome {
   chatReply: string
   /** clarify 时模型认为缺什么（仅用于观测，不直接展示）。 */
   missing: string
+  /** clarify 时提供给用户的快捷追问选项（最多 4 个，每个 ≤ 16 字；非 clarify 或缺省时为空数组）。 */
+  quick_replies?: string[]
   raw: string
 }
 
@@ -92,16 +94,18 @@ export const SYSTEM_RULES = [
   '   · 用户说清了要什么（如「机械键盘」「按摩椅」）而候选里根本没有这一类 —— 用 abstain，直说本店没有这个品类。',
   '   · 用户压根没说清要哪一类（如「穿什么」「推荐个礼物」）—— 用 clarify 问品类。',
   '   两种情况都不能把不相干的商品推出去充数。',
-  '6. 预算、使用场景没给，不是 clarify 的理由。按候选价格区间自己判断，选一款性价比明显的，在文案里说明取舍即可。只有「不给就无法在候选之间比较」的条件（尺寸、容量、温标、能效等）才值得追问，而且只问一个。',
+  '6. 多候选先问再推原则：',
+  '   · 当候选达到 3 款及以上，且候选之间在形态（如头戴 vs 入耳、轻薄本 vs 全能本）、品牌生态（如苹果 vs 华为/安卓）或价格带（最高价超最低价 1.5 倍以上）上差异明显，而用户本轮未给出任何筛选偏好（只说了泛品类如「推荐一款耳机」「买台电脑」「推荐件外套」）时 —— 优先走 clarify，只问一个最能帮你缩小范围的问题，并在 quick_replies 里给 3–4 个贴合当前候选的快捷选项，暂不出商品卡片。',
+  '   · 如果候选只有 1–2 款、或用户已经给出了明确条件（如预算、品牌、形态、使用场景）、或历史对话里你已经追问过一轮，则不要再反复追问，直接果断 recommend 锁定一款出图（无匹配则 abstain）。',
   '',
   '## 文案要求',
   '- chat_reply 是成稿：像真人顾问，克制、具体，1–3 句，不要 markdown，不要罗列参数表。',
   '- 禁止「亲爱的用户」「欢迎来到」「根据您的需求」「为您推荐以下商品」这类套话。',
   '- 说明「为什么是它」时，只引用候选里真实存在的信息（名称、价格、徽章参数），不要补充你记忆里的参数。',
-  '- clarify 时只问一个问题，不要罗列清单，不要在这时提任何商品。',
+  '- clarify 时只问一个问题，不要罗列清单，不要在这时提任何商品；同时在 quick_replies 里给 2–4 个简短可点击选项（每个不超过 16 字，例如用户说「买件外套」时给 ["日常通勤", "户外防风保暖", "预算 500 以内"]）。',
   '',
   '## 输出结构（只输出一个 JSON 对象，不要任何解释文字或代码块）',
-  '{"status":"recommend|clarify|abstain","sku_id":"recommend 时填候选的 sku_id，否则为空字符串","chat_reply":"给用户看的话","missing":"clarify/abstain 时填缺失或冲突的条件，否则为空字符串"}',
+  '{"status":"recommend|clarify|abstain","sku_id":"recommend 时填候选的 sku_id，否则为空字符串","chat_reply":"给用户看的话","missing":"clarify/abstain 时填缺失或冲突的条件，否则为空字符串","quick_replies":["clarify 时给 2–4 个不超过 16 字的简短选项，非 clarify 时为空数组"]}',
 ].join('\n')
 
 function formatBadges(badges: CandidateItem['spec_badges']): string {
@@ -188,6 +192,41 @@ function parseJsonObject(raw: string): Record<string, unknown> | null {
   return null
 }
 
+const MAX_QUICK_REPLIES = 4
+const MAX_QUICK_REPLY_LENGTH = 16
+
+/**
+ * 清洗 clarify 态下的快捷追问选项：
+ * - 非数组 / 非字符串元素一律丢弃，缺省兜底为空数组；
+ * - 合并空白、截断至 ≤ 16 字（按 Unicode 码点切，避免截断 emoji/生僻字）；
+ * - 去重并最多保留 4 个选项。
+ */
+export function sanitizeQuickReplies(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return []
+  }
+
+  const seen = new Set<string>()
+  const result: string[] = []
+
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+
+    const normalized = item.replace(/\s+/g, ' ').trim()
+    if (!normalized) continue
+
+    const truncated = [...normalized].slice(0, MAX_QUICK_REPLY_LENGTH).join('').trim()
+    if (!truncated || seen.has(truncated)) continue
+
+    seen.add(truncated)
+    result.push(truncated)
+
+    if (result.length >= MAX_QUICK_REPLIES) break
+  }
+
+  return result
+}
+
 export function normalizeOutcome(raw: string, validIds: string[]): SelectionOutcome {
   const parsed = parseJsonObject(raw)
 
@@ -196,6 +235,7 @@ export function normalizeOutcome(raw: string, validIds: string[]): SelectionOutc
     skuId: null,
     chatReply: '这次我没能在在售商品里找到对得上的款，你说得再具体一点，我再找一轮。',
     missing: '',
+    quick_replies: [],
     raw,
   }
 
@@ -210,6 +250,7 @@ export function normalizeOutcome(raw: string, validIds: string[]): SelectionOutc
   const skuId = typeof parsed.sku_id === 'string' ? parsed.sku_id.trim() : ''
   const chatReply = typeof parsed.chat_reply === 'string' ? parsed.chat_reply.trim() : ''
   const missing = typeof parsed.missing === 'string' ? parsed.missing.trim() : ''
+  const quickReplies = status === 'clarify' ? sanitizeQuickReplies(parsed.quick_replies) : []
 
   // 声称 recommend 但 sku_id 不在候选里 = 幻觉。这里先降级为 abstain，
   // 真正的拦截在 verifyRecommendation 里再做一次（双保险）。
@@ -219,12 +260,13 @@ export function normalizeOutcome(raw: string, validIds: string[]): SelectionOutc
       skuId: null,
       chatReply: chatReply || fallback.chatReply,
       missing: missing || '模型给出的 sku_id 不在候选范围内',
+      quick_replies: [],
       raw,
     }
   }
 
   if (status !== 'recommend' && !chatReply) {
-    return { ...fallback, status, missing }
+    return { ...fallback, status, missing, quick_replies: quickReplies }
   }
 
   return {
@@ -232,6 +274,7 @@ export function normalizeOutcome(raw: string, validIds: string[]): SelectionOutc
     skuId: status === 'recommend' ? skuId : null,
     chatReply: chatReply || fallback.chatReply,
     missing,
+    quick_replies: quickReplies,
     raw,
   }
 }

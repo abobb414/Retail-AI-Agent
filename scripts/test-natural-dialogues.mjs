@@ -102,19 +102,23 @@ async function runCase(testCase) {
 }
 
 const results = [];
-for (let index = 0; index < cases.length; index += 3) {
-  results.push(...await Promise.all(cases.slice(index, index + 3).map(runCase)));
-}
+if (process.env.RUN_E2E_DIALOGUES !== "1") {
+  console.log("Skipping natural dialogue E2E suite (set RUN_E2E_DIALOGUES=1 to run 30 live dialogue cases).");
+} else {
+  for (let index = 0; index < cases.length; index += 3) {
+    results.push(...await Promise.all(cases.slice(index, index + 3).map(runCase)));
+  }
 
-for (const result of results) {
-  const state = result.issues.length ? "FAIL" : "PASS";
-  console.log(`[${state}] ${result.id} ${result.category} | ${result.text || "(无文本)"} | 商品卡=${result.products.length ? result.products[0].name : "否"}`);
-  if (result.issues.length) console.log(`       ${result.issues.join("；")}`);
-}
+  for (const result of results) {
+    const state = result.issues.length ? "FAIL" : "PASS";
+    console.log(`[${state}] ${result.id} ${result.category} | ${result.text || "(无文本)"} | 商品卡=${result.products.length ? result.products[0].name : "否"}`);
+    if (result.issues.length) console.log(`       ${result.issues.join("；")}`);
+  }
 
-const failures = results.filter((result) => result.issues.length > 0);
-if (failures.length) {
-  throw new Error(`${failures.length}/30 natural dialogue cases failed.`);
-}
+  const failures = results.filter((result) => result.issues.length > 0);
+  if (failures.length) {
+    throw new Error(`${failures.length}/30 natural dialogue cases failed.`);
+  }
 
-console.log(`Natural dialogue regression passed: ${results.length}/30 cases.`);
+  console.log(`Natural dialogue regression passed: ${results.length}/30 cases.`);
+}

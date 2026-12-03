@@ -34,7 +34,7 @@
     <div class="shell-area">
       <div class="chat-shell flex min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden bg-white/52 shadow-[0_40px_100px_rgba(86,119,153,0.16)] backdrop-blur-[24px] sm:rounded-[36px]" :class="{ 'entrance': entranceActive }">
         <div class="flex min-h-0 flex-1 flex-col overflow-hidden entrance-body">
-          <MessageList :messages="messages" />
+          <MessageList :messages="messages" :disabled="isStreaming" @quick-reply="sendMessage" />
         </div>
 
         <footer class="shell-footer px-4 py-4 sm:px-6 sm:py-6 entrance-footer">

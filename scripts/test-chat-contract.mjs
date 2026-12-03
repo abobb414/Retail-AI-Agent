@@ -13,7 +13,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { wrapUntrusted } from '../frontend/server/utils/wrapUntrusted.ts'
-import { buildCandidateXml, normalizeOutcome, SYSTEM_RULES } from '../frontend/server/utils/llmSelect.ts'
+import { buildCandidateXml, normalizeOutcome, sanitizeQuickReplies, SYSTEM_RULES } from '../frontend/server/utils/llmSelect.ts'
 import { verifySelection } from '../frontend/server/utils/verifyRecommendation.ts'
 import { cacheHitRate } from '../frontend/server/utils/pipelineMetrics.ts'
 
@@ -193,6 +193,73 @@ test('验钞机：合法商品通过并带回真实价格', () => {
 
   assert.equal(verdict.ok, true)
   assert.equal(verdict.product.price, 899)
+})
+
+// ───────────────────────── G5 快捷追问 quick_replies ─────────────────────────
+
+test('clarify 态正常解析 quick_replies（最多 4 个，每个 ≤ 16 字）', () => {
+  const outcome = normalizeOutcome(
+    JSON.stringify({
+      status: 'clarify',
+      sku_id: '',
+      chat_reply: '你平时主要在什么场景穿这件外套？',
+      missing: '使用场景',
+      quick_replies: ['日常通勤', '户外防风保暖', '预算 500 以内'],
+    }),
+    ['sku-1'],
+  )
+
+  assert.equal(outcome.status, 'clarify')
+  assert.deepEqual(outcome.quick_replies, ['日常通勤', '户外防风保暖', '预算 500 以内'])
+})
+
+test('quick_replies 超出数量截断至 4 个、超长项截断至 16 字并去重', () => {
+  const cleaned = sanitizeQuickReplies([
+    '  日常\n通勤  ',
+    '户外防风保暖',
+    '日常 通勤',
+    '这是一个超过十六个字符长度限制的追问选项文本',
+    '预算 500 以内',
+    '第五个多余选项',
+  ])
+
+  assert.equal(cleaned.length, 4)
+  assert.deepEqual(cleaned, [
+    '日常 通勤',
+    '户外防风保暖',
+    '这是一个超过十六个字符长度限制的',
+    '预算 500 以内',
+  ])
+  for (const item of cleaned) {
+    assert.ok([...item].length <= 16)
+  }
+})
+
+test('quick_replies 非法输入或缺失时兜底为空数组', () => {
+  assert.deepEqual(sanitizeQuickReplies(undefined), [])
+  assert.deepEqual(sanitizeQuickReplies(null), [])
+  assert.deepEqual(sanitizeQuickReplies('日常通勤'), [])
+  assert.deepEqual(sanitizeQuickReplies({ a: 1 }), [])
+  assert.deepEqual(sanitizeQuickReplies([123, null, undefined, '   ', '', {}, true]), [])
+
+  const missingField = normalizeOutcome(
+    JSON.stringify({ status: 'clarify', sku_id: '', chat_reply: '想买哪个品类？', missing: '品类' }),
+    ['sku-1'],
+  )
+  assert.equal(missingField.status, 'clarify')
+  assert.deepEqual(missingField.quick_replies, [])
+
+  const nonClarify = normalizeOutcome(
+    JSON.stringify({
+      status: 'recommend',
+      sku_id: 'sku-1',
+      chat_reply: '这款够用',
+      quick_replies: ['不该出现的按钮'],
+    }),
+    ['sku-1'],
+  )
+  assert.equal(nonClarify.status, 'recommend')
+  assert.deepEqual(nonClarify.quick_replies, [])
 })
 
 // ───────────────────────── 埋点口径 ─────────────────────────

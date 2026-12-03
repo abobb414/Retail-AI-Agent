@@ -101,6 +101,7 @@ function validateGolden() {
 async function readSse(messages) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  const startedAt = Date.now()
 
   try {
     const response = await fetch(`${BASE}/api/chat`, {
@@ -115,6 +116,7 @@ async function readSse(messages) {
     }
 
     const text = await response.text()
+    const latencyMs = Date.now() - startedAt
     const events = []
 
     for (const block of text.split('\n\n')) {
@@ -138,9 +140,125 @@ async function readSse(messages) {
     const metas = events.filter((event) => event.name === 'meta').map((event) => event.data)
     const meta = metas.at(-1) ?? {}
 
-    return { events, product, text: textOut, meta }
+    return { events, product, text: textOut, meta, latencyMs }
   } finally {
     clearTimeout(timer)
+  }
+}
+
+// ─────────────────────── G1 四核心体检指标 ───────────────────────
+
+function percentile(values, p) {
+  if (!values.length) return null
+  const sorted = [...values].sort((a, b) => a - b)
+  const rank = Math.ceil((p / 100) * sorted.length) - 1
+  const index = Math.max(0, Math.min(sorted.length - 1, rank))
+  return sorted[index]
+}
+
+function finiteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
+function extractCaseTelemetry(result) {
+  const events = Array.isArray(result.events) ? result.events : []
+  const meta = result.meta ?? {}
+  const metricsEvent = [...events].reverse().find((event) => event.name === 'metrics')?.data ?? null
+  const doneEvent = [...events].reverse().find((event) => event.name === 'done')?.data ?? null
+
+  const metricsSource = metricsEvent ?? meta.metrics ?? doneEvent?.metrics ?? meta
+  const usageSource = meta.usage ?? doneEvent?.usage ?? metricsSource?.usage ?? metricsSource
+
+  const latencyMs =
+    finiteNumber(result.latencyMs) ??
+    finiteNumber(metricsSource?.total_ms) ??
+    finiteNumber(meta.latency_ms)
+
+  // 单次消耗 Token：优先 total_tokens，其次 prompt_tokens + completion_tokens
+  const explicitTotal = finiteNumber(usageSource?.total_tokens ?? usageSource?.totalTokens)
+  const promptTokens = finiteNumber(
+    usageSource?.prompt_tokens ?? usageSource?.promptTokens ?? metricsSource?.prompt_tokens,
+  )
+  const completionTokens = finiteNumber(
+    usageSource?.completion_tokens ?? usageSource?.completionTokens ?? metricsSource?.completion_tokens,
+  )
+  let totalTokens = null
+  if (explicitTotal !== null && explicitTotal > 0) {
+    totalTokens = explicitTotal
+  } else if (promptTokens !== null || completionTokens !== null) {
+    const sum = (promptTokens ?? 0) + (completionTokens ?? 0)
+    if (sum > 0) totalTokens = sum
+  }
+
+  // 前缀缓存命中率：排除 -1 等负值未知项
+  let cacheHitPct = null
+  const rawRate = finiteNumber(
+    metricsSource?.cache_hit_rate ??
+      metricsSource?.cacheHitRate ??
+      usageSource?.cache_hit_rate ??
+      usageSource?.cacheHitRate ??
+      meta.cache_hit_rate,
+  )
+  if (rawRate !== null && rawRate >= 0) {
+    cacheHitPct = rawRate <= 1 ? rawRate * 100 : rawRate
+  } else {
+    const hit = finiteNumber(
+      usageSource?.prompt_cache_hit_tokens ??
+        usageSource?.cacheHitTokens ??
+        metricsSource?.prompt_cache_hit_tokens,
+    )
+    const miss = finiteNumber(
+      usageSource?.prompt_cache_miss_tokens ??
+        usageSource?.cacheMissTokens ??
+        metricsSource?.prompt_cache_miss_tokens,
+    )
+    if (hit !== null && miss !== null && hit + miss > 0) {
+      cacheHitPct = (hit / (hit + miss)) * 100
+    }
+  }
+
+  // 重试标记
+  const retriedFlag =
+    metricsSource?.retried ??
+    meta.retried ??
+    doneEvent?.retried
+  const retryCount = finiteNumber(
+    metricsSource?.retry_count ??
+      metricsSource?.retries ??
+      meta.retry_count ??
+      meta.retries,
+  )
+  const retried = retriedFlag === true || (retryCount !== null && retryCount > 0)
+
+  return { latencyMs, totalTokens, cacheHitPct, retried }
+}
+
+function summarizeCoreMetrics(samples, totalCases) {
+  const latencies = samples.map((item) => item.latencyMs).filter((value) => value !== null)
+  const tokens = samples.map((item) => item.totalTokens).filter((value) => value !== null)
+  const cacheHits = samples.map((item) => item.cacheHitPct).filter((value) => value !== null)
+  const retriedCount = samples.filter((item) => item.retried).length
+
+  const p50Ms = percentile(latencies, 50)
+  const p95Ms = percentile(latencies, 95)
+  const avgTokens = tokens.length ? tokens.reduce((sum, value) => sum + value, 0) / tokens.length : null
+  const avgCacheHitPct = cacheHits.length
+    ? cacheHits.reduce((sum, value) => sum + value, 0) / cacheHits.length
+    : null
+  const retryDenom = totalCases > 0 ? totalCases : samples.length
+  const retryRatePct = retryDenom > 0 ? (retriedCount / retryDenom) * 100 : null
+
+  return {
+    p50Ms,
+    p95Ms,
+    latencySampleCount: latencies.length,
+    avgTokens,
+    tokenSampleCount: tokens.length,
+    avgCacheHitPct,
+    cacheHitSampleCount: cacheHits.length,
+    retryRatePct,
+    retriedCount,
+    retryDenom,
   }
 }
 
@@ -277,6 +395,7 @@ async function main() {
 
   const cases = ONLY ? golden.cases.filter((item) => ONLY.includes(item.id)) : golden.cases
   const results = {}
+  const telemetrySamples = []
   let recommends = 0
   let violations = 0
   const failures = []
@@ -286,6 +405,7 @@ async function main() {
 
     try {
       const result = await readSse(testCase.messages)
+      telemetrySamples.push(extractCaseTelemetry(result))
       const l1 = runDeterministic(testCase, result)
 
       let l2 = { ok: true, skipped: true }
@@ -353,9 +473,26 @@ async function main() {
 
   if (UPDATE_BASELINE) {
     const merged = { ...(existsSync(BASELINE_PATH) ? JSON.parse(readFileSync(BASELINE_PATH, 'utf8')).results : {}), ...results }
+    const coreStats = summarizeCoreMetrics(telemetrySamples, total)
     writeFileSync(
       BASELINE_PATH,
-      `${JSON.stringify({ updated_at: new Date().toISOString(), url: BASE, results: merged, stats: { misrecommend_rate: misrecommendRate } }, null, 2)}\n`,
+      `${JSON.stringify(
+        {
+          updated_at: new Date().toISOString(),
+          url: BASE,
+          results: merged,
+          stats: {
+            misrecommend_rate: misrecommendRate,
+            p50_ms: coreStats.p50Ms,
+            p95_ms: coreStats.p95Ms,
+            avg_tokens: coreStats.avgTokens !== null ? Math.round(coreStats.avgTokens) : null,
+            avg_cache_hit_pct: coreStats.avgCacheHitPct !== null ? Number(coreStats.avgCacheHitPct.toFixed(1)) : null,
+            retry_rate_pct: coreStats.retryRatePct !== null ? Number(coreStats.retryRatePct.toFixed(1)) : null,
+          },
+        },
+        null,
+        2,
+      )}\n`,
       'utf8',
     )
     console.log(`\n  已更新基线：${BASELINE_PATH}`)
@@ -368,6 +505,30 @@ async function main() {
       for (const detail of item.detail) console.log(`      ↳ ${detail}`)
     }
   }
+
+  // ── 四核心体检指标汇总（G1 / 手册第 7 章）──────────────────
+  const coreMetrics = summarizeCoreMetrics(telemetrySamples, total)
+  console.log('\n── 四核心体检指标（G1） ──────────────────────────────')
+  console.log(
+    coreMetrics.p50Ms !== null && coreMetrics.p95Ms !== null
+      ? `  P50 / P95 响应耗时：${coreMetrics.p50Ms} ms / ${coreMetrics.p95Ms} ms（样本 ${coreMetrics.latencySampleCount}/${total}）`
+      : '  P50 / P95 响应耗时：N/A',
+  )
+  console.log(
+    coreMetrics.avgTokens !== null
+      ? `  单次平均消耗 Token：${Math.round(coreMetrics.avgTokens)}（样本 ${coreMetrics.tokenSampleCount}/${total}）`
+      : '  单次平均消耗 Token：N/A（响应未包含 usage / metrics）',
+  )
+  console.log(
+    coreMetrics.avgCacheHitPct !== null
+      ? `  平均前缀缓存命中率（Cache Hit %）：${coreMetrics.avgCacheHitPct.toFixed(1)}%（有效样本 ${coreMetrics.cacheHitSampleCount}/${total}，已排除 -1 未知项）`
+      : '  平均前缀缓存命中率（Cache Hit %）：N/A（无有效缓存统计，已排除 -1 未知项）',
+  )
+  console.log(
+    coreMetrics.retryRatePct !== null
+      ? `  重试率（Retry Rate %）：${coreMetrics.retryRatePct.toFixed(1)}%（${coreMetrics.retriedCount}/${coreMetrics.retryDenom}）`
+      : '  重试率（Retry Rate %）：N/A',
+  )
 
   // 退出码：有任何失败即非零。CI 里既拦退步，也拦「新题本来就没过」。
   process.exit(failures.length > 0 || broken > 0 ? 1 : 0)

@@ -26,6 +26,18 @@ const cases = [
   ["在家做有氧预算2000", { department: "fitness", productType: "exercise_equipment", budget: 2000 }],
   ["四件套预算500", { department: "home_goods", productType: "home_textile", budget: 500 }],
   ["女士瑜伽服预算600", { department: "apparel", productType: "activewear", gender: "female", budget: 600 }],
+  ["保温杯预算200", { department: "home_goods", productType: "tableware", specificIntent: "insulated_cup", budget: 200 }],
+  ["焖烧杯预算300", { department: "home_goods", productType: "tableware", specificIntent: "insulated_cup", budget: 300 }],
+  ["便携水杯预算150", { department: "home_goods", productType: "tableware", specificIntent: "water_cup", budget: 150 }],
+  ["家用按摩椅预算8000", { department: "furniture", productType: "chair", specificIntent: "massage_chair", budget: 8000 }],
+  ["Nike双肩包预算500", { department: "apparel", brand: "Nike", productType: "apparel_accessory", specificIntent: "backpack", budget: 500 }],
+  ["北面登山包预算800", { department: "apparel", brand: "The North Face", productType: "apparel_accessory", specificIntent: "backpack", budget: 800 }],
+  ["学生书包预算300", { department: "apparel", productType: "apparel_accessory", specificIntent: "backpack", budget: 300 }],
+  ["通勤背包预算400", { department: "apparel", productType: "apparel_accessory", specificIntent: "backpack", budget: 400 }],
+  ["北面冲锋衣预算2000", { department: "apparel", brand: "The North Face", productType: "outerwear", specificIntent: "hardshell_jacket", budget: 2000 }],
+  ["男士羽绒服预算1500", { department: "apparel", productType: "outerwear", specificIntent: "down_jacket", gender: "male", budget: 1500 }],
+  ["女士抓绒衣预算500", { department: "apparel", productType: "outerwear", specificIntent: "fleece_jacket", gender: "female", budget: 500 }],
+  ["户外软壳预算1000", { department: "apparel", productType: "outerwear", specificIntent: "softshell_jacket", budget: 1000 }],
 ];
 
 for (const [message, expected] of cases) {

@@ -2,7 +2,7 @@
   <div ref="viewport" class="message-viewport h-full min-h-0 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
     <TransitionGroup name="message" tag="div" class="space-y-4">
       <div
-        v-for="message in messages"
+        v-for="(message, index) in messages"
         :key="message.id"
         :data-message-id="message.id"
         :data-message-role="message.role"
@@ -42,6 +42,23 @@
               <span v-if="message.stage" class="stage-label">{{ message.stage }}</span>
             </span>
           </div>
+          <div
+            v-if="getQuickReplies(message, index).length > 0"
+            class="quick-replies"
+            role="group"
+            aria-label="快捷追问选项"
+          >
+            <button
+              v-for="reply in getQuickReplies(message, index)"
+              :key="reply"
+              type="button"
+              class="quick-reply-chip ui-meta"
+              :disabled="disabled"
+              @click="handleQuickReply(reply)"
+            >
+              {{ reply }}
+            </button>
+          </div>
           <RecommendationCard v-if="message.recommendation" :recommendation="message.recommendation" />
           <!-- 联网只用来补实时背景，这一行让用户知道筛选依据里到底含了什么外部信息 -->
           <p v-if="message.ambientNote" class="ambient-note">{{ message.ambientNote }}</p>
@@ -56,9 +73,36 @@ import type { ChatMessage } from '~/types/recommendation'
 
 const props = defineProps<{
   messages: ChatMessage[]
+  disabled?: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'quick-reply', text: string): void
 }>()
 
 const viewport = ref<HTMLElement | null>(null)
+
+/**
+ * 仅对最后一条且非流式中的 clarify 助手消息展示快捷追问胶囊，
+ * 发出下一句后自动消失，避免历史对话里按钮刷屏。
+ */
+function getQuickReplies(message: ChatMessage, index: number): string[] {
+  if (index !== props.messages.length - 1) return []
+  if (message.role !== 'assistant' || message.isStreaming) return []
+  if (message.status && message.status !== 'clarify') return []
+  if (message.recommendation) return []
+  if (!Array.isArray(message.quick_replies) || message.quick_replies.length === 0) return []
+
+  return message.quick_replies
+    .map((item) => (typeof item === 'string' ? item.trim() : ''))
+    .filter(Boolean)
+    .slice(0, 4)
+}
+
+function handleQuickReply(reply: string) {
+  if (props.disabled) return
+  emit('quick-reply', reply)
+}
 
 function scrollToBottom(behavior: ScrollBehavior = 'auto') {
   const element = viewport.value
@@ -271,6 +315,45 @@ onMounted(scrollToBottom)
 .ambient-note::before {
   content: "天气参考 · ";
   color: rgba(100, 116, 139, 0.85);
+}
+
+/* clarify 态快捷追问胶囊：克制的毛玻璃胶囊按钮，贴在助手气泡下方 */
+.quick-replies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  max-width: min(34rem, calc(100vw - 5.75rem));
+}
+
+.quick-reply-chip {
+  backdrop-filter: blur(14px);
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(16, 185, 129, 0.24);
+  border-radius: 9999px;
+  box-shadow: 0 8px 20px rgba(130, 145, 160, 0.09);
+  color: #334155;
+  cursor: pointer;
+  font-weight: 500;
+  line-height: 1.3;
+  padding: 0.42rem 0.9rem;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.quick-reply-chip:hover:not(:disabled) {
+  background: rgba(236, 253, 245, 0.92);
+  border-color: rgba(5, 150, 105, 0.45);
+  box-shadow: 0 10px 24px rgba(16, 185, 129, 0.12);
+  color: #065f46;
+  transform: translateY(-1px);
+}
+
+.quick-reply-chip:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.quick-reply-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 @keyframes stage-fade {

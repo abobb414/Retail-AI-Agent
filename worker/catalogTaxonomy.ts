@@ -20,6 +20,7 @@ export interface RequestProfile {
   productType: string | null;
   specificIntent: string | null;
   brand: string | null;
+  brands?: string[];
   gender: Gender | null;
   budget: number | null;
   size: string | null;
@@ -68,17 +69,17 @@ const PRODUCT_TYPE_ALIASES: Array<{ type: string; department: Department; aliase
   { type: "shoes", department: "apparel", aliases: ["鞋", "跑步鞋", "跑鞋", "运动鞋", "训练鞋", "徒步鞋", "板鞋", "靴", "拖鞋"] },
   { type: "tops", department: "apparel", aliases: ["t恤", "短袖", "半袖", "衬衫", "上衣", "背心", "卫衣"] },
   { type: "pants", department: "apparel", aliases: ["裤", "裤子", "运动裤", "长裤", "短裤", "牛仔裤"] },
-  { type: "outerwear", department: "apparel", aliases: ["外套", "夹克", "冲锋衣", "羽绒服", "风衣"] },
+  { type: "outerwear", department: "apparel", aliases: ["外套", "夹克", "冲锋衣", "硬壳", "软壳", "软壳衣", "羽绒服", "抓绒衣", "抓绒", "风衣", "防风衣", "防晒衣"] },
   { type: "dress", department: "apparel", aliases: ["裙子", "连衣裙", "半身裙"] },
   { type: "underwear", department: "apparel", aliases: ["内衣", "内裤", "文胸", "睡衣"] },
-  { type: "apparel_accessory", department: "apparel", aliases: ["配件", "围巾", "口罩", "太阳镜", "眼镜", "帽子", "包袋"] },
+  { type: "apparel_accessory", department: "apparel", aliases: ["配件", "围巾", "口罩", "太阳镜", "眼镜", "帽子", "包袋", "双肩包", "背包", "书包", "登山包", "斜挎包", "托特包", "腰包", "backpack"] },
   { type: "activewear", department: "apparel", aliases: ["瑜伽服", "瑜伽裤", "瑜伽上衣"] },
   { type: "sofa", department: "furniture", aliases: ["沙发", "sofa"] },
   { type: "bed", department: "furniture", aliases: ["床", "床架", "床垫"] },
-  { type: "chair", department: "furniture", aliases: ["椅子", "座椅", "办公椅", "凳子"] },
+  { type: "chair", department: "furniture", aliases: ["椅子", "座椅", "办公椅", "按摩椅", "凳子"] },
   { type: "table", department: "furniture", aliases: ["桌子", "书桌", "办公桌", "餐桌", "茶几"] },
   { type: "storage", department: "furniture", aliases: ["收纳", "柜子", "衣柜", "置物架", "储物"] },
-  { type: "tableware", department: "home_goods", aliases: ["餐具", "厨具", "咖啡壶", "茶壶", "手冲壶", "碗", "盘", "杯子", "筷子", "锅具"] },
+  { type: "tableware", department: "home_goods", aliases: ["餐具", "厨具", "咖啡壶", "茶壶", "手冲壶", "保温杯", "焖烧杯", "水杯", "马克杯", "随行杯", "水壶", "碗", "盘", "杯子", "筷子", "锅具"] },
   { type: "home_textile", department: "home_goods", aliases: ["床品", "床单", "被套", "四件套", "枕套", "靠垫", "毛巾"] },
   { type: "home_organization", department: "home_goods", aliases: ["衣架", "晾衣架", "家居收纳", "木器护理"] },
   { type: "home_decor", department: "home_goods", aliases: ["香薰", "蜡烛", "花瓶", "装饰", "地毯", "镜子"] },
@@ -112,6 +113,14 @@ const SPECIFIC_INTENT_ALIASES = [
   { intent: "mattress", label: "床垫", productType: "bed", aliases: ["床垫", "mattress"] },
   { intent: "storage_cabinet", label: "收纳柜", productType: "storage", aliases: ["收纳柜", "储物柜", "鞋柜", "衣柜", "cabinet"] },
   { intent: "office_chair", label: "办公椅", productType: "chair", aliases: ["办公椅", "电脑椅", "office chair"] },
+  { intent: "massage_chair", label: "按摩椅", productType: "chair", aliases: ["按摩椅", "全身按摩椅", "家用按摩椅", "massage chair"] },
+  { intent: "insulated_cup", label: "保温杯", productType: "tableware", aliases: ["保温杯", "焖烧杯", "保温保冷", "保冷水杯", "thermos", "vacuum flask"] },
+  { intent: "water_cup", label: "水杯", productType: "tableware", aliases: ["水杯", "便携水杯", "运动水杯", "随行杯", "马克杯", "水壶", "杯子", "water bottle", "tumbler", "mug"] },
+  { intent: "backpack", label: "双肩包", productType: "apparel_accessory", aliases: ["双肩包", "背包", "书包", "登山包", "户外背包", "backpack"] },
+  { intent: "hardshell_jacket", label: "冲锋衣", productType: "outerwear", aliases: ["冲锋衣", "硬壳冲锋衣", "硬壳", "hardshell", "shell jacket"] },
+  { intent: "down_jacket", label: "羽绒服", productType: "outerwear", aliases: ["羽绒服", "羽绒外套", "羽绒夹克", "down jacket", "puffer"] },
+  { intent: "fleece_jacket", label: "抓绒衣", productType: "outerwear", aliases: ["抓绒衣", "抓绒外套", "抓绒开衫", "抓绒", "fleece"] },
+  { intent: "softshell_jacket", label: "软壳衣", productType: "outerwear", aliases: ["软壳衣", "软壳外套", "软壳夹克", "软壳", "softshell"] },
   { intent: "coffee", label: "咖啡", productType: "food", aliases: ["咖啡", "咖啡豆", "coffee"] },
   { intent: "baby_sleeping_bag", label: "婴儿睡袋", productType: "baby_product", aliases: ["睡袋", "婴儿睡袋", "sleep sack"] },
   { intent: "floor_lamp", label: "落地灯", productType: "lamp", aliases: ["落地灯", "floor lamp"] },
@@ -134,7 +143,11 @@ const BRAND_ALIASES: BrandAlias[] = [
   { brand: "IKEA", aliases: ["ikea", "宜家"] },
   { brand: "Xiaomi", aliases: ["xiaomi", "小米", "米家", "redmi", "红米"] },
   { brand: "Samsung", aliases: ["samsung", "三星"], matchBrands: ["Samsung", "Samsung US"] },
-  { brand: "Apple", aliases: ["apple", "苹果"] },
+  { brand: "Apple", aliases: ["apple", "苹果", "iphone", "ipad", "macbook", "airpods"] },
+  { brand: "华为", aliases: ["huawei", "华为", "matebook", "matepad"], matchBrands: ["华为", "Huawei", "HUAWEI"] },
+  { brand: "Bose", aliases: ["bose", "博士"] },
+  { brand: "Marshall", aliases: ["marshall", "马歇尔"] },
+  { brand: "华硕", aliases: ["asus", "华硕", "rog", "灵耀"], matchBrands: ["华硕", "ASUS", "Asus"] },
   { brand: "QuanU 全友", aliases: ["quanu", "全友"] },
   { brand: "The North Face", aliases: ["the north face", "tnf", "北面"] },
   { brand: "Gree 格力", aliases: ["gree", "格力"], matchBrands: ["Gree 格力", "Gree"] },
@@ -173,7 +186,10 @@ export function detectRequestProfile(message: string): RequestProfile {
     })))
     .filter(({ alias }) => alias && text.includes(alias))
     .sort((left, right) => right.alias.length - left.alias.length || left.index - right.index)[0]?.entry;
-  const brandMatch = BRAND_ALIASES.find((entry) => entry.aliases.some((alias) => text.includes(normalizeText(alias))));
+  const matchedBrands = BRAND_ALIASES
+    .filter((entry) => entry.aliases.some((alias) => text.includes(normalizeText(alias))))
+    .map((entry) => entry.brand);
+  const brandMatch = matchedBrands[0] ?? null;
   const department = typeMatch?.department ?? detectDepartment(text);
   const productType = typeMatch?.type
     ?? (department === "fitness" && /有氧|动感单车|跑步机|健身器材|运动器材|健身设备/.test(text)
@@ -185,7 +201,8 @@ export function detectRequestProfile(message: string): RequestProfile {
     department,
     productType,
     specificIntent: detectSpecificIntent(text, productType),
-    brand: brandMatch?.brand ?? null,
+    brand: brandMatch,
+    brands: matchedBrands,
     gender: detectGender(text),
     budget,
     size: extractSize(text, department, budget),
@@ -208,8 +225,9 @@ export function getSearchTerms(profile: RequestProfile) {
     const match = PRODUCT_TYPE_ALIASES.find((entry) => entry.type === profile.productType);
     for (const alias of match?.aliases ?? []) terms.add(alias);
   }
-  if (profile.brand) {
-    const match = BRAND_ALIASES.find((entry) => entry.brand === profile.brand);
+  const profileBrands = profile.brands?.length ? profile.brands : (profile.brand ? [profile.brand] : []);
+  for (const b of profileBrands) {
+    const match = BRAND_ALIASES.find((entry) => entry.brand === b);
     for (const alias of [...(match?.aliases ?? []), ...(match?.matchBrands ?? [])]) terms.add(alias);
   }
   if (profile.gender) terms.add(profile.gender);

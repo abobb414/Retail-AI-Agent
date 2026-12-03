@@ -38,7 +38,15 @@ const llmLimitArg = args.find((arg) => arg.startsWith('--llm-limit='))
 const LLM_LIMIT = llmLimitArg ? Number(llmLimitArg.split('=')[1]) : 40
 
 const STRONG_FIELDS = ['name', 'signature_specs', 'materials', 'craftsmanship']
-const WEAK_FIELDS = ['feature', 'benefit', 'pairing_note', 'keywords']
+const WEAK_FIELDS = ['feature', 'benefit', 'pairing_note', 'keywords', 'description']
+
+function isIdentifierSegment(segment) {
+  return /^(?:商品编号|SKU|SPU)\s*[:：]/i.test(segment.text)
+}
+
+function isSkincareIngredientSegment(segment) {
+  return /^成分\s*[:：]\s*(?:水|酵母菌|甘油|丁二醇|异壬酸)/.test(segment.text)
+}
 
 // ─────────────────────────── 文本工具 ───────────────────────────
 
@@ -138,43 +146,45 @@ function findAll(product, matchers, options = {}) {
 // ─────────────────────── 通用抽取器 ───────────────────────
 
 const WEATHER_MATCHERS = [
-  ['windproof', /防风/],
-  ['waterproof', /防水(?!瓶|袋|面料测试)/],
-  ['water_repellent', /防泼水|拒水|泼水/],
-  ['breathable', /透气/],
-  ['uv_protection', /防晒|防紫外线|UPF\s*\d+/],
+  ['windproof', /防风|WindWall|windproof/i],
+  ['waterproof', /防水(?!瓶|袋|面料测试)|GORE-TEX|DryVent|Futurelight|waterproof/i],
+  ['water_repellent', /防泼水|拒水|泼水|不易沾水|\bRepel\b|\bDWR\b|water[- ]repellent/i],
+  ['breathable', /透气|透湿|breathable/i],
+  ['uv_protection', /防晒|防紫外线|阻隔紫外线|防UV|UPF\s*\d*\+?|UFP(?=\s*防晒)/i],
 ]
 
 const FILL_MATCHERS = [
   ['goose_down', /鹅绒/],
   ['duck_down', /鸭绒/],
-  ['fleece', /抓绒|摇粒绒/],
-  ['wool', /羊毛|美丽诺/],
-  ['silk', /真丝|桑蚕丝/],
-  ['cotton', /纯棉|全棉/],
-  ['synthetic', /聚酯纤维|涤纶|化纤/],
+  ['down', /羽绒/],
+  ['fleece', /抓绒|摇粒绒|羊羔绒|珊瑚绒|法式毛圈|\bfleece\b/i],
+  ['wool', /绵羊毛|美利奴|美丽诺|羊毛|山羊绒|羊绒|\bmerino\b|\bcashmere\b/i],
+  ['silk', /桑蚕丝|真丝/],
+  ['cotton', /纯棉|全棉|水洗棉|有机棉|长绒棉|SUPIMA\s*COTTON|棉\s*100%|100%\s*棉/i],
+  ['synthetic', /聚酯纤维|涤纶|化纤|锦纶|尼龙/],
 ]
 
 const SEASON_MATCHERS = [
-  ['winter', /冬季|秋冬|寒冬/],
-  ['autumn', /秋季|春秋/],
-  ['summer', /夏季|春夏/],
-  ['spring', /春季/],
+  ['spring,summer,autumn,winter', /四季|全年通用|全季/],
+  ['winter', /冬季|冬款|秋冬|寒冬|严冬|防寒|保暖|加绒|加厚|羽绒|摇粒绒|抓绒|HEATTECH/i],
+  ['autumn', /秋季|秋款|春秋|秋冬|初秋|深秋/],
+  ['summer', /夏季|夏款|款夏|春夏|初夏|盛夏|凉感|清凉|冰丝|AIRism|轻薄透气/i],
+  ['spring', /春季|春款|早春|春夏|春秋/],
 ]
 
 const FIT_MATCHERS = [
   ['oversized', /廓形|oversize/i],
-  ['loose', /宽松/],
-  ['slim', /修身|紧身/],
-  ['regular', /常规版型|标准版型/],
+  ['loose', /宽松|宽版|阔腿|松弛版型|relaxed\s*fit|loose\s*fit/i],
+  ['slim', /修身|紧身|贴身|窄版|slim\s*fit|tight\s*fit/i],
+  ['regular', /常规版型|标准版型|标准剪裁|直筒|经典版型|regular\s*fit|standard\s*fit|classic\s*fit/i],
 ]
 
-/** 温度：支持 -10℃ / 零下十度 / 适用温度 -20~-5℃。 */
+/** 温度：支持 -10℃ / 零下十度 / 适用温度 -20~-5℃ / 耐寒-15度。 */
 function extractTempMin(product) {
   const negativeDegree = /零下\s*([一二三四五六七八九十两\d]{1,3})\s*(?:度|℃|°C|摄氏度)/
-  const signedDegree = /(-?\d{1,2}(?:\.\d)?)\s*(?:℃|°C|摄氏度)/
-  const rangeDegree = /(-?\d{1,2})\s*[~～至]\s*(-?\d{1,2})\s*(?:℃|°C)/
-  const contextCue = /温|寒|冷|适用|抵御|耐/
+  const signedDegree = /(-?\d{1,2}(?:\.\d)?)\s*(?:℃|°C|摄氏度|度)/
+  const rangeDegree = /(-?\d{1,2})\s*[~～至-]\s*(-?\d{1,2})\s*(?:℃|°C|摄氏度)/
+  const contextCue = /温|寒|冷|适用|抵御|耐|抗寒|保暖/
 
   for (const segment of corpusOf(product)) {
     const text = segment.text
@@ -216,14 +226,15 @@ function extractTempMin(product) {
   return null
 }
 
-/** 尺寸：必须带 cm 单位，且不能是包装尺寸。 */
+/** 尺寸：支持 cm/厘米 和 mm/毫米（自动 ÷10 换算为 cm），且排除包装尺寸。 */
 function extractDimensions(product) {
   const patterns = [
-    /(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)(?:\s*[×xX*]\s*(\d+(?:\.\d+)?))?\s*(?:cm|CM|厘米)/,
-    /(?:长|宽|深|高)\s*(\d+(?:\.\d+)?)\s*(?:cm|CM|厘米)[^0-9]{0,8}(\d+(?:\.\d+)?)\s*(?:cm|CM|厘米)/,
+    /(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)(?:\s*[×xX*]\s*(\d+(?:\.\d+)?))?\s*(cm|CM|厘米|mm|MM|毫米)/,
+    /(?:长|宽|深|高)\s*(\d+(?:\.\d+)?)\s*(cm|CM|厘米|mm|MM|毫米)[^0-9]{0,8}(\d+(?:\.\d+)?)\s*(cm|CM|厘米|mm|MM|毫米)/,
   ]
 
   for (const segment of corpusOf(product)) {
+    if (isIdentifierSegment(segment)) continue
     if (/包装|外箱|纸箱/.test(segment.text)) continue
 
     for (const pattern of patterns) {
@@ -233,8 +244,17 @@ function extractDimensions(product) {
       const dims = parseDimensions(match[0])
       if (!dims) continue
 
+      const isMm = /mm|MM|毫米/.test(match[0])
+      const normalized = isMm
+        ? {
+            w: Math.round((dims.w / 10) * 10) / 10,
+            d: Math.round((dims.d / 10) * 10) / 10,
+            ...(dims.h !== undefined ? { h: Math.round((dims.h / 10) * 10) / 10 } : {}),
+          }
+        : dims
+
       return {
-        value: dims,
+        value: normalized,
         evidence: match[0],
         field: segment.field,
         trusted: STRONG_FIELDS.includes(segment.field),
@@ -252,27 +272,31 @@ function extractDimensions(product) {
  *   ["SKU: S69397499", "宽度: 60.0 厘米", "深度: 61.6 厘米", "高度: 88.0 厘米"]
  * 单行正则永远拼不出一个尺寸，必须跨 segment 聚合。
  *
- * 映射口径：宽度→w、深度→d、高度→h；只有「长度+宽度」时按 长度→w、宽度→d 处理
- * （家具行业里长×宽就是宽×深）。座宽/座深不参与 —— 那是坐具的局部尺寸，
- * 拼进整体尺寸会得到一个不存在的商品。
+ * 映射口径：
+ * - 宽度→w、深度→d、高度→h；
+ * - 只有「长度+宽度」时按 长度→w、宽度→d 处理；
+ * - 只有「床宽+床长」时按 床宽→w、床长→d 处理；
+ * - 只有「直径」时按 直径→w=d 处理；
+ * - 只有「宽度+高度」（画框/挂画/门板/镜子等二维平面件）时按 宽度→w、高度→d 处理；
+ * - 座宽/座深不参与 —— 那是坐具的局部尺寸，拼进整体尺寸会得到一个不存在的商品。
  */
 function collectDimensions(product) {
   const found = {}
-  let evidence = []
+  const evidence = []
   let trusted = false
 
   for (const segment of corpusOf(product)) {
-    if (/包装|外箱|纸箱|座宽|座深/.test(segment.text)) continue
+    if (/包装|外箱|纸箱|座宽|座深|扶手/.test(segment.text)) continue
 
-    const match = segment.text.match(/(宽度|深度|高度|长度)\s*[:：]\s*(\d+(?:\.\d+)?)\s*(厘米|cm|CM|毫米|mm)/)
+    const match = segment.text.match(/(宽度|深度|高度|长度|床宽|床长|直径)\s*[:：]\s*(\d+(?:\.\d+)?)\s*(厘米|cm|CM|毫米|mm)/)
     if (!match) continue
 
     let value = Number(match[2])
-    if (/毫米|mm/.test(match[3])) value = value / 10
+    if (/毫米|mm/.test(match[3])) value = Math.round((value / 10) * 10) / 10
 
     if (!Number.isFinite(value)) continue
 
-    const key = { 宽度: 'w', 深度: 'd', 高度: 'h', 长度: 'w2' }[match[1]]
+    const key = { 宽度: 'w', 深度: 'd', 高度: 'h', 长度: 'w2', 床宽: 'bw', 床长: 'bd', 直径: 'diam' }[match[1]]
     if (!key || found[key] !== undefined) continue
 
     found[key] = value
@@ -280,10 +304,24 @@ function collectDimensions(product) {
     if (STRONG_FIELDS.includes(segment.field)) trusted = true
   }
 
-  // 长度优先当宽度用；只有当「宽度」本身缺失时才回落到它。
+  // 长度回落
   if (found.w === undefined && found.w2 !== undefined) found.w = found.w2
   if (found.w !== undefined && found.d === undefined && found.w2 !== undefined && found.w2 !== found.w) {
     found.d = found.w2
+  }
+  // 床宽/床长回落
+  if (found.w === undefined && found.bw !== undefined) found.w = found.bw
+  if (found.d === undefined && found.bd !== undefined) found.d = found.bd
+  // 直径回落（圆桌/圆凳/圆盘）
+  if (found.w === undefined && found.d === undefined && found.diam !== undefined) {
+    found.w = found.diam
+    found.d = found.diam
+  }
+  // 二维平面件（仅宽+高，如画框/门板/镜子）
+  let usedHeightAsDepth = false
+  if (found.w !== undefined && found.d === undefined && found.h !== undefined) {
+    found.d = found.h
+    usedHeightAsDepth = true
   }
 
   if (found.w === undefined || found.d === undefined) {
@@ -291,26 +329,29 @@ function collectDimensions(product) {
   }
 
   return {
-    value: found.h === undefined ? { w: found.w, d: found.d } : { w: found.w, d: found.d, h: found.h },
+    value: found.h === undefined || usedHeightAsDepth ? { w: found.w, d: found.d } : { w: found.w, d: found.d, h: found.h },
     evidence: evidence.join(' / '),
     field: 'signature_specs',
     trusted,
   }
 }
 
-/** 单位数值：要求前面有语义前缀，避免把「3年质保」抽成容量。 */
-function extractUnitNumber(product, patterns, transform = (value) => value) {
+/** 单位数值：要求前面有语义前缀，并跳过 SKU/SPU/商品编号 段，避免把型号误抽成参数。 */
+function extractUnitNumber(product, patterns, transform = (value) => value, options = {}) {
   for (const segment of corpusOf(product)) {
+    if (options.skipIdentifier !== false && isIdentifierSegment(segment)) continue
+    if (options.strongOnly && !STRONG_FIELDS.includes(segment.field)) continue
+
     for (const pattern of patterns) {
       const match = segment.text.match(pattern)
       if (!match) continue
 
-      const parsed = Number(match[1].replace(',', ''))
+      const parsed = Number(match[1].replace(/,/g, ''))
       if (!Number.isFinite(parsed)) continue
 
       return {
         value: transform(parsed, match),
-        evidence: match[0],
+        evidence: match[0].trim(),
         field: segment.field,
         trusted: STRONG_FIELDS.includes(segment.field),
       }
@@ -321,6 +362,43 @@ function extractUnitNumber(product, patterns, transform = (value) => value) {
 }
 
 // ─────────────────────── 各品类抽取器 ───────────────────────
+
+const FABRIC_COMP_RE =
+  /(?:汉麻|亚麻|棉|纯棉|绵羊毛|羊毛|山羊绒|羊绒|聚酯纤维|涤纶|锦纶|尼龙|氨纶|真丝|桑蚕丝|莫代尔|莱赛尔|天丝|粘纤|腈纶|再生纤维素纤维)\s*\d{1,3}%(?:[,，、/]\s*(?:汉麻|亚麻|棉|木棉|绵羊毛|羊毛|山羊绒|羊绒|聚酯纤维|涤纶|锦纶|尼龙|氨纶|真丝|桑蚕丝|莫代尔|莱赛尔|天丝|粘纤|腈纶|再生纤维素纤维)\s*\d{1,3}%){0,2}/
+
+const FABRIC_TOKEN_RE =
+  /(GORE-TEX|DryVent|Futurelight|WindWall|HEATTECH|AIRism|SUPIMA\s*COTTON|Dri-FIT|AEROREADY|CLIMACOOL|Tech\s*Fleece|Nulu|Luon|Everlux|Swiftly|新疆长绒棉|长绒棉|有机棉|水洗棉|纯棉|全棉|棉混纺|麻混纺|汉麻|亚麻|美利奴羊毛|绵羊毛|山羊绒|羊绒|羊毛|桑蚕丝|真丝|莫代尔|莱赛尔|天丝|法兰绒|灯芯绒|摇粒绒|羊羔绒|珊瑚绒|抓绒|华夫格|竹节纱|法式毛圈|毛圈|牛仔|罗纹|针织|梭织|三层压胶|压胶|硬壳|软壳|聚酯纤维|涤纶|锦纶|尼龙|氨纶)/i
+
+function extractApparelFabric(product) {
+  // 1. 结构化标签：面料: 三层压胶 / 表面料: 锦纶100% / 主体: 棉100%
+  const labeled = findIn(product, (text) => {
+    if (/^成分\s*[:：]\s*(?:水|酵母菌|甘油|丁二醇|异壬酸)/.test(text)) return null
+    const match = text.match(/(?:表面料|主面料|面料|主体(?:[､、/][^:：]{1,8})?|材质|成分)\s*[:：]\s*([^,，。;；\n]{2,36})/)
+    if (!match) return null
+    const value = match[1].trim()
+    if (/^(?:水|酵母菌|甘油|丁二醇|T恤|运动服饰|户外服饰|精选商品)/.test(value)) return null
+    return { value, evidence: match[0] }
+  }, { strongOnly: true })
+  if (labeled) return labeled
+
+  // 2. 独立成分占比（如 MUJI materials: "汉麻100%" / "棉66%,聚酯纤维34%"）
+  const comp = findIn(product, (text) => {
+    if (/^成分\s*[:：]\s*(?:水|酵母菌|甘油|丁二醇|异壬酸)/.test(text)) return null
+    const match = text.match(FABRIC_COMP_RE)
+    return match ? { value: match[0].replace(/\s+/g, ''), evidence: match[0] } : null
+  }, { strongOnly: true })
+  if (comp) return comp
+
+  // 3. 明确面料/科技面料关键词（仅从 STRONG_FIELDS 抽取，避免营销文案误标核实）
+  const token = findIn(product, (text) => {
+    if (/^成分\s*[:：]\s*(?:水|酵母菌|甘油|丁二醇|异壬酸)/.test(text)) return null
+    const match = text.match(FABRIC_TOKEN_RE)
+    return match ? { value: match[1].replace(/\s+/g, ' '), evidence: match[0] } : null
+  }, { strongOnly: true })
+  if (token) return token
+
+  return null
+}
 
 const EXTRACTORS = {
   apparel(product) {
@@ -333,40 +411,45 @@ const EXTRACTORS = {
     if (weatherHits.length) {
       out.weather_protection = {
         value: [...new Set(weatherHits.map((hit) => hit.value))].join(','),
-        evidence: weatherHits.map((hit) => hit.evidence).join('/'),
+        evidence: [...new Set(weatherHits.map((hit) => hit.evidence))].join('/'),
         field: weatherHits[0].field,
         trusted: weatherHits.some((hit) => hit.trusted),
       }
     }
 
     const fillPower = extractUnitNumber(product, [
-      /(?:蓬松度|充绒|蓬)\s*[:：]?\s*(\d{3,4})\s*(?:FP|\+)?/i,
-      /(\d{3,4})\s*FP/i,
+      /蓬松度(?:达|为|约|高达|在)?\s*[:：]?\s*(\d{3,4})\s*(?:FP|\+)?/i,
+      /(\d{3,4})\s*(?:FP|\+)?\s*(?:高)?蓬松度/i,
+      /(\d{3,4})\s*FP\b/i,
+      /(\d{3,4})\s*蓬(?![松度])/,
+      /(?:充绒|蓬)\s*[:：]?\s*(\d{3,4})\s*(?:FP|\+)/i,
     ])
     if (fillPower) out.fill_power_fp = fillPower
 
     const downWeight = extractUnitNumber(product, [
-      /充绒量\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:g|克)/,
-      /(\d+(?:\.\d+)?)\s*(?:g|克)\s*充绒/,
+      /(?:充绒量|含绒量)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:g|克)/i,
+      /(\d+(?:\.\d+)?)\s*(?:g|克)\s*充绒/i,
     ])
     if (downWeight) out.down_weight_g = downWeight
 
-    const fill = findAll(product, FILL_MATCHERS)[0]
-    if (fill) out.fill_type = fill
+    const fillHits = findAll(product, FILL_MATCHERS)
+    if (fillHits.length) {
+      const fillRank = new Map(FILL_MATCHERS.map(([key], index) => [key, index]))
+      fillHits.sort((left, right) => (fillRank.get(left.value) ?? 99) - (fillRank.get(right.value) ?? 99))
+      out.fill_type = fillHits[0]
+    }
 
-    const fabric = findIn(product, (text) => {
-      const match = text.match(/(?:面料|材质|成分)\s*[:：]\s*([^\s，,。;；]{2,40})/)
-      return match ? { value: match[1], evidence: match[0] } : null
-    }, { strongOnly: true })
+    const fabric = extractApparelFabric(product)
     if (fabric) out.fabric = fabric
 
-    const season = findAll(product, SEASON_MATCHERS)
-    if (season.length) {
+    const seasonHits = findAll(product, SEASON_MATCHERS)
+    if (seasonHits.length) {
+      const seasonValues = [...new Set(seasonHits.flatMap((hit) => hit.value.split(',')))]
       out.season = {
-        value: [...new Set(season.map((hit) => hit.value))].join(','),
-        evidence: season.map((hit) => hit.evidence).join('/'),
-        field: season[0].field,
-        trusted: season.some((hit) => hit.trusted),
+        value: seasonValues.join(','),
+        evidence: [...new Set(seasonHits.map((hit) => hit.evidence))].join('/'),
+        field: seasonHits[0].field,
+        trusted: seasonHits.some((hit) => hit.trusted),
       }
     }
 
@@ -383,27 +466,81 @@ const EXTRACTORS = {
     if (dims) out.dimensions_cm = dims
 
     const material = findIn(product, (text) => {
-      const match = text.match(/(实木|科技布|头层牛皮|牛皮|真皮|岩板|钢架|碳钢|铝合金|藤编|板材|颗粒板|密度板|金属|布艺|亚克力|大理石)/)
-      return match ? { value: match[1], evidence: match[0] } : null
+      if (isSkincareIngredientSegment({ text })) return null
+      const match = text.match(
+        /(白橡木|胡桃木|白蜡木|水曲柳|泡桐木|橡胶木|橡木|松木|榉木|桦木|实木|天然木|竹材|竹制|科技布|头层牛皮|牛皮|真皮|人造革|皮革|岩板|大理石|钢化玻璃|玻璃|304\s*不锈钢|316\s*不锈钢|不锈钢|铝合金|碳钢|钢架|钢制|铁艺|金属|藤编|中密度纤维板|中密度板|刨花板|纤维板|颗粒板|密度板|板材|聚丙烯|聚苯乙烯|聚碳酸酯|ABS树脂|聚酯纤维|亚克力|乳胶|记忆棉|海绵|羊毛|棉麻|布艺|纯棉|全棉|亚麻|汉麻|solid\s*wood|upcycled\s*wood)/i,
+      )
+      if (!match) return null
+      const rawVal = match[1].replace(/\s+/g, ' ').trim()
+      const normalized = /^solid\s*wood$/i.test(rawVal)
+        ? '实木'
+        : /^upcycled\s*wood$/i.test(rawVal)
+          ? '再生实木'
+          : rawVal.replace(/\s+/g, '')
+      return { value: normalized, evidence: match[0] }
     })
     if (material) out.primary_material = material
 
-    const capacity = findIn(product, (text) => {
-      const match = text.match(/(单人位|双人位|三人位|四人位|贵妃位|\d(?:\.\d)?\s*米床|\d{3,4}\s*mm\s*床)/)
-      return match ? { value: match[1].replace(/\s+/g, ''), evidence: match[0] } : null
-    })
+    const capacity = (() => {
+      const direct = findIn(product, (text) => {
+        const match = text.match(
+          /(单人位|双人位|三人位|四人位|五人位|六人位|贵妃位|单人沙发|双人沙发|三人沙发|四人沙发|转角沙发|单人床|双人床|加州大床|\d(?:\.\d)?\s*米床|\d{3,4}\s*(?:mm|cm|CM)\s*床)/,
+        )
+        return match ? { value: match[1].replace(/\s+/g, ''), evidence: match[0] } : null
+      })
+      if (direct) return direct
+
+      let bw = null
+      let bd = null
+      const bedEv = []
+      let bedTrusted = false
+      for (const segment of corpusOf(product)) {
+        const mW = segment.text.match(/床宽\s*[:：]\s*(\d+(?:\.\d+)?)\s*(厘米|cm|CM)/)
+        if (mW && bw === null) {
+          bw = Number(mW[1])
+          bedEv.push(mW[0])
+          if (STRONG_FIELDS.includes(segment.field)) bedTrusted = true
+        }
+        const mL = segment.text.match(/床长\s*[:：]\s*(\d+(?:\.\d+)?)\s*(厘米|cm|CM)/)
+        if (mL && bd === null) {
+          bd = Number(mL[1])
+          bedEv.push(mL[0])
+          if (STRONG_FIELDS.includes(segment.field)) bedTrusted = true
+        }
+      }
+      if (bw !== null) {
+        return {
+          value: bd !== null ? `${bw}×${bd}cm床` : `${bw}cm床`,
+          evidence: bedEv.join(' / '),
+          field: 'signature_specs',
+          trusted: bedTrusted,
+        }
+      }
+
+      return findIn(product, (text) => {
+        const bedOrTable = text.match(/(?:收纳床|床架|餐桌|书桌|长桌|伸缩桌|圆桌)[^0-9]{0,4}(\d{3}(?:\/\d{3})?\s*(?:cm|CM))/)
+        if (bedOrTable) return { value: bedOrTable[1].replace(/\s+/g, '').toLowerCase(), evidence: bedOrTable[0] }
+        const tiers = text.match(/(?:收纳柜|书架|层架|置物架|抽屉柜|整理柜|鞋架)[^0-9]{0,6}(\d+\s*(?:层|抽屉|抽|格))/)
+        if (tiers) return { value: tiers[1].replace(/\s+/g, ''), evidence: tiers[0] }
+        const enBed = text.match(/\b(California\s*King|King|Queen|Twin\s*XL|Twin|Full)\b(?=\s*(?:Bed|Size|Mattress|Frame))/i)
+        if (enBed) return { value: enBed[1], evidence: enBed[0] }
+        return null
+      }, { strongOnly: true })
+    })()
     if (capacity) out.capacity_or_size = capacity
 
     const assembly = findIn(product, (text) => {
-      if (/免安装|免组装|无需组装/.test(text)) return { value: false, evidence: text.match(/免安装|免组装|无需组装/)[0] }
-      if (/需组装|自行组装|需要组装|安装说明/.test(text)) return { value: true, evidence: text.match(/需组装|自行组装|需要组装/)[0] }
+      const noAsm = text.match(/免安装|免组装|无需组装|无需安装/)
+      if (noAsm) return { value: false, evidence: noAsm[0] }
+      const needAsm = text.match(/需组装|自行组装|需要组装|安装说明|易于安装|易于组装|tool-free\s*assembly|Japanese\s*joinery/i)
+      if (needAsm) return { value: true, evidence: needAsm[0] }
       return null
     })
     if (assembly) out.assembly_required = assembly
 
     const load = extractUnitNumber(product, [
-      /承重\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:kg|公斤)/i,
-      /(\d+(?:\.\d+)?)\s*(?:kg|公斤)\s*承重/,
+      /(?:整体承重|最大承重|最大承载|承重力|承重能力|承重)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:kg|公斤)/i,
+      /(\d+(?:\.\d+)?)\s*(?:kg|公斤)\s*承重/i,
     ])
     if (load) out.load_capacity_kg = load
 
@@ -414,33 +551,42 @@ const EXTRACTORS = {
     const out = {}
 
     const energy = findIn(product, (text) => {
-      const match = text.match(/([一二三])级能效/)
-      return match ? { value: { 一: '1', 二: '2', 三: '3' }[match[1]], evidence: match[0] } : null
+      const match = text.match(/(?:新)?([一二三123])级(?:能效)?/)
+      if (!match) return null
+      if (!/能效|新[一二三123]级/.test(match[0])) return null
+      const map = { 一: '1', 二: '2', 三: '3', '1': '1', '2': '2', '3': '3' }
+      return { value: map[match[1]], evidence: match[0] }
     })
     if (energy) out.energy_grade = energy
 
     const power = extractUnitNumber(product, [
-      /(?:额定功率|功率|输入功率)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:W|瓦)/i,
-      /(\d+(?:\.\d+)?)\s*W\b/,
-    ])
+      /(?:额定功率|输入功率|功率)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(kW|千瓦|W|瓦)/i,
+      /(?:^|[^A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(kW|千瓦|W|瓦|watts?)(?![A-Za-z0-9])/i,
+    ], (value, match) => (/kW|千瓦/i.test(match[2] ?? '') ? Math.round(value * 1000) : value))
     if (power) out.power_w = power
 
     const capacity = extractUnitNumber(product, [
-      /(?:容积|容量|洗涤容量|冷冻室容积)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:L|升|kg|公斤)/i,
-    ])
+      /(?:容积|容量|洗涤容量|烘干容量|冷冻室容积|冷藏室容积)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:L|升|kg|公斤)/i,
+      /(?<![A-Za-z0-9.-])(?!304L|316L)(\d+(?:\.\d+)?)\s*(?:L|升|kg|公斤)(?![A-Za-z0-9-])/i,
+      /(\d+(?:\.\d+)?)\s*(?:IEC\s*)?Cu\.?\s*Ft\.?/i,
+    ], (value, match) => (/Cu\.?\s*Ft\.?/i.test(match[0]) ? Math.round(value * 28.3168) : value))
     if (capacity) out.capacity_l_or_kg = capacity
 
     const noise = extractUnitNumber(product, [
-      /(?:噪音|噪声|运行音)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:dB|分贝)/i,
-      /(\d+(?:\.\d+)?)\s*(?:dB|分贝)/,
+      /(?:噪音|噪声|运行音|静音)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:dBA?|分贝)/i,
+      /(\d+(?:\.\d+)?)\s*(?:dBA?|分贝)/i,
     ])
     if (noise) out.noise_db = noise
 
-    const hp = extractUnitNumber(product, [/(?:大)?(\d(?:\.\d)?)\s*匹/])
+    const hp = extractUnitNumber(product, [
+      /(?:大)?(\d(?:\.\d)?)\s*匹/,
+      /(\d{1,2},?\d{3})\s*BTU\b/i,
+    ], (value, match) => (/BTU/i.test(match[0]) ? Math.round((value / 9000) * 10) / 10 : value))
     if (hp) out.cooling_capacity_hp = hp
 
     const inverter = findIn(product, (text) => {
-      if (/变频/.test(text)) return { value: true, evidence: '变频' }
+      const inv = text.match(/变频|\binverter\b/i)
+      if (inv) return { value: true, evidence: inv[0] }
       if (/定频/.test(text)) return { value: false, evidence: '定频' }
       return null
     })
@@ -453,28 +599,49 @@ const EXTRACTORS = {
     const out = {}
 
     const material = findIn(product, (text) => {
-      const match = text.match(/(304\s*不锈钢|316\s*不锈钢|高硼硅玻璃|新疆长绒棉|长绒棉|纯棉|亚麻|竹纤维|陶瓷|硅胶|玻璃|不锈钢|塑料|木质|实木|不锈钢材质)/)
-      return match ? { value: match[1].replace(/\s+/g, ''), evidence: match[0] } : null
+      if (isSkincareIngredientSegment({ text })) return null
+      const match = text.match(
+        /(316L?\s*不锈钢|304\s*不锈钢|高硼硅玻璃|钢化玻璃|新疆长绒棉|长绒棉|有机棉|水洗棉|纯棉|全棉|棉\s*100%|汉麻|亚麻|竹纤维|竹制|竹材|骨瓷|炻瓷|陶瓷|硅胶|矽胶|玻璃|不锈钢|白橡木|橡木|松木|胡桃木|实木|木质|聚丙烯|聚乙烯|聚碳酸酯|聚酯纤维|ABS树脂|羊毛|塑料)/i,
+      )
+      if (!match) return null
+      const cleaned = match[1].replace(/\s+/g, '')
+      return { value: /^棉100%$/.test(cleaned) ? '纯棉' : cleaned, evidence: match[0] }
     })
     if (material) out.material = material
 
     const capacity = extractUnitNumber(product, [
-      /(?:容量|容积)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(?:ml|毫升)/i,
-      /(\d+(?:\.\d+)?)\s*(?:ml|毫升)/,
-    ])
+      /(?:容量|容积)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(ml|毫升|L|升)/i,
+      /(?<![A-Za-z0-9.-])(\d+(?:\.\d+)?)\s*(ml|毫升)/i,
+      /(?<![A-Za-z0-9.-])(?!304L|316L)(\d+(?:\.\d+)?)\s*(L|升)(?![A-Za-z0-9-])/i,
+    ], (value, match) => (/^(?:L|升)$/i.test(match[2] ?? '') ? Math.round(value * 1000) : value))
     if (capacity) out.capacity_ml = capacity
 
-    const careHits = findAll(product, [
-      ['machine_wash', /可机洗|机洗/],
-      ['hand_wash', /手洗/],
-      ['dishwasher_safe', /洗碗机/],
-      ['microwave_safe', /微波炉/],
-      ['dry_clean', /干洗/],
-    ])
+    const careRules = [
+      ['machine_wash', /可机洗|机洗|洗衣机清洗/, /(?:不可|不能|切勿|请勿|勿|禁止)(?:使用)?(?:机洗|洗衣机)/],
+      ['hand_wash', /可手洗|手洗/, /(?:不可|不能|切勿|请勿|勿|禁止)手洗/],
+      ['dishwasher_safe', /可洗碗机|洗碗机安全|可用洗碗机|放入洗碗机|洗碗机清洗|洗碗机/, /(?:不可|不能|切勿|请勿|勿|不适用于|禁止)(?:用于|放入|使用)?洗碗机/],
+      ['microwave_safe', /可微波炉|微波炉加热|微波炉适用|放入微波炉|微波炉/, /(?:不可|不能|切勿|请勿|勿|不适用于|禁止)(?:用于|放入|使用)?微波炉/],
+      ['dry_clean', /可干洗|干洗/, /(?:不可|不能|切勿|请勿|勿|禁止)干洗/],
+    ]
+    const careHits = []
+    for (const segment of corpusOf(product)) {
+      for (const [value, positive, negative] of careRules) {
+        if (negative.test(segment.text)) continue
+        const match = segment.text.match(positive)
+        if (match) {
+          careHits.push({
+            value,
+            evidence: match[0],
+            field: segment.field,
+            trusted: STRONG_FIELDS.includes(segment.field),
+          })
+        }
+      }
+    }
     if (careHits.length) {
       out.washable_or_care = {
         value: [...new Set(careHits.map((hit) => hit.value))].join(','),
-        evidence: careHits.map((hit) => hit.evidence).join('/'),
+        evidence: [...new Set(careHits.map((hit) => hit.evidence))].join('/'),
         field: careHits[0].field,
         trusted: careHits.some((hit) => hit.trusted),
       }
@@ -489,27 +656,62 @@ const EXTRACTORS = {
   digital(product) {
     const out = {}
 
+    // 排除 2.5英寸 SSD / 3.5英寸 机械硬盘尺寸，避免误当成屏幕尺寸
+    const isStorageDrive = corpusOf(product).some((seg) => /\bSSD\b|固态硬盘|机械硬盘/i.test(seg.text))
     const screen = extractUnitNumber(product, [
-      /(\d{2}(?:\.\d)?)\s*(?:英寸|吋|inch|")/i,
+      /(\d{1,3}(?:\.\d)?)\s*(?:英寸|吋|inch|")/i,
     ])
-    if (screen) out.screen_size_inch = screen
+    if (screen && !(isStorageDrive && screen.value <= 3.5)) {
+      out.screen_size_inch = screen
+    }
 
-    const resolution = findIn(product, (text) => {
-      const res = text.match(/(8K|4K|2K|1080P|1440P)/i)
-      const refresh = text.match(/(\d{2,3})\s*Hz/i)
-      if (!res && !refresh) return null
-      const parts = []
-      if (res) parts.push(res[1].toUpperCase())
-      if (refresh) parts.push(`${refresh[1]}Hz`)
-      return { value: parts.join(' '), evidence: [res?.[0], refresh?.[0]].filter(Boolean).join(' ') }
-    })
-    if (resolution) out.resolution_or_refresh = resolution
+    // 跨 segment 聚合分辨率与刷新率（例如 name 写 4K、craftsmanship 写 144Hz）
+    let resHit = null
+    let hzHit = null
+    for (const segment of corpusOf(product)) {
+      if (isIdentifierSegment(segment)) continue
+      if (!resHit) {
+        const res = segment.text.match(/\b(8K|4K|2K|UWQHD|WQHD|QHD|UHD|FHD|Full\s*HD|2160P|1440P|1080P)\b/i)
+        if (res) {
+          const norm = /^Full\s*HD$/i.test(res[1]) ? 'FHD' : res[1].toUpperCase()
+          resHit = { value: norm, evidence: res[0], field: segment.field, trusted: STRONG_FIELDS.includes(segment.field) }
+        }
+      }
+      if (!hzHit) {
+        const refresh = segment.text.match(/(\d{2,3})\s*Hz\b/i)
+        if (refresh && Number(refresh[1]) >= 50 && Number(refresh[1]) <= 500) {
+          hzHit = { value: `${refresh[1]}Hz`, evidence: refresh[0], field: segment.field, trusted: STRONG_FIELDS.includes(segment.field) }
+        }
+      }
+    }
+    if (resHit || hzHit) {
+      out.resolution_or_refresh = {
+        value: [resHit?.value, hzHit?.value].filter(Boolean).join(' '),
+        evidence: [resHit?.evidence, hzHit?.evidence].filter(Boolean).join(' '),
+        field: resHit?.field ?? hzHit?.field,
+        trusted: Boolean(resHit?.trusted || hzHit?.trusted),
+      }
+    }
 
-    // 存储取所有 GB 里最大的那个：同一条文案常写「8GB+256GB」，存储是 256。
+    // 存储取所有 TB/GB 里最大的那个：同一条文案常写「8GB+256GB」，存储是 256；支持 TB 自动 ×1024。
     const storageValues = []
     for (const segment of corpusOf(product)) {
-      for (const match of segment.text.matchAll(/(\d{2,5})\s*(?:GB|G)\b/gi)) {
-        storageValues.push({ value: Number(match[1]), evidence: match[0], field: segment.field, trusted: STRONG_FIELDS.includes(segment.field) })
+      if (isIdentifierSegment(segment)) continue
+      for (const match of segment.text.matchAll(/\b(\d+(?:\.\d+)?)\s*TB\b/gi)) {
+        storageValues.push({
+          value: Math.round(Number(match[1]) * 1024),
+          evidence: match[0],
+          field: segment.field,
+          trusted: STRONG_FIELDS.includes(segment.field),
+        })
+      }
+      for (const match of segment.text.matchAll(/\b(\d{2,5})\s*(?:GB|G)\b/gi)) {
+        storageValues.push({
+          value: Number(match[1]),
+          evidence: match[0],
+          field: segment.field,
+          trusted: STRONG_FIELDS.includes(segment.field),
+        })
       }
     }
     if (storageValues.length) {
@@ -518,28 +720,27 @@ const EXTRACTORS = {
     }
 
     const battery = extractUnitNumber(product, [
-      /(?:续航|使用时间|播放时间|通话时间)[^0-9]{0,8}(\d+(?:\.\d+)?)\s*(?:小时|h)/i,
-      /(\d+(?:\.\d+)?)\s*(?:小时|h)\s*(?:续航|播放)/,
+      /(?:续航|使用时间|播放时间|通话时间)[^0-9]{0,8}(?:\d+(?:\.\d+)?\s*[-~～至]\s*)?(\d+(?:\.\d+)?)\s*(?:小时|h\b|hours?)/i,
+      /(?:\d+(?:\.\d+)?\s*[-~～至]\s*)?(\d+(?:\.\d+)?)\s*(?:小时|h\b|hours?)\s*(?:续航|播放|电池)/i,
     ])
     if (battery) out.battery_hours = battery
 
+    // 注意 ANC 必须加词边界 \b，防止把 Appliance / assistance 误匹配成降噪
     const anc = findIn(product, (text) => {
-      if (/主动降噪|ANC|降噪/i.test(text)) {
-        return { value: true, evidence: text.match(/主动降噪|ANC|降噪/i)[0] }
-      }
-      return null
+      const match = text.match(/主动降噪|\bANC\b|降噪|Active\s+Noise\s+Cancel(?:lation|ling)|Noise\s+Cancel(?:lation|ling)/i)
+      return match ? { value: true, evidence: match[0] } : null
     })
     if (anc) out.anc = anc
 
     const waterproof = findIn(product, (text) => {
-      const match = text.match(/\bIP[X]?\d{1,2}\b/i)
+      const match = text.match(/\bIP[X\d]\d\b/i)
       return match ? { value: match[0].toUpperCase(), evidence: match[0] } : null
     })
     if (waterproof) out.waterproof_rating = waterproof
 
     const weight = extractUnitNumber(product, [
-      /(?:重量|净重)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(kg|千克|g|克)/i,
-    ], (value, match) => (/kg|千克/i.test(match[2] ?? '') ? value * 1000 : value))
+      /(?:重量|净重|机身重|约重)\s*[:：]?\s*(\d+(?:\.\d+)?)\s*(kg|千克|g|克)/i,
+    ], (value, match) => (/kg|千克/i.test(match[2] ?? '') ? Math.round(value * 1000) : value))
     if (weight) out.weight_g = weight
 
     return out

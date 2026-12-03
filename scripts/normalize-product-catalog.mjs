@@ -186,15 +186,15 @@ function classifyDepartment({ sourceCategory, sourceSubcategory, text, name }) {
     return "digital";
   }
 
-  if (containsAny(name, ["擦拭布", "清洁布"])) {
+  if (containsAny(name, ["擦拭布", "清洁布", "保温杯", "焖烧杯", "水杯", "马克杯", "随行杯", "咖啡杯", "保温壶", "水壶", "杯子"])) {
     return "home_goods";
   }
 
-  if (containsAny(name, ["裤", "t恤", "短袖", "背心", "衬衫", "外套", "夹克", "裙", "连衣裙", "内衣", "内裤", "文胸", "鞋", "袜", "围巾", "口罩", "太阳镜", "眼镜", "women", "men"])) {
+  if (containsAny(name, ["双肩包", "背包", "书包", "登山包", "斜挎包", "单肩包", "托特包", "腰包", "手提包", "backpack", "裤", "t恤", "短袖", "背心", "衬衫", "外套", "夹克", "冲锋衣", "硬壳", "软壳", "羽绒服", "羽绒外套", "羽绒夹克", "抓绒", "风衣", "防风衣", "防晒衣", "裙", "连衣裙", "内衣", "内裤", "文胸", "鞋", "袜", "围巾", "口罩", "太阳镜", "眼镜", "women", "men"])) {
     return "apparel";
   }
 
-  if (containsAny(name, ["沙发", "床", "床架", "床垫", "书桌", "餐桌", "椅", "凳", "chair", "lounge", "柜", "架", "收纳", "trofast", "askersund", "voxtorp", "enhet", "bergsbo"])) {
+  if (containsAny(name, ["沙发", "床", "床架", "床垫", "书桌", "餐桌", "按摩椅", "椅", "凳", "chair", "lounge", "柜", "架", "收纳", "trofast", "askersund", "voxtorp", "enhet", "bergsbo"])) {
     return "furniture";
   }
 
@@ -398,18 +398,20 @@ function classifyProductType({ department, sourceCategory, sourceSubcategory, te
   }
 
   if (department === "apparel") {
+    if (containsAny(name, ["双肩包", "背包", "书包", "登山包", "斜挎包", "单肩包", "托特包", "腰包", "手提包", "包袋", "backpack", "tote", "围巾", "口罩", "太阳镜", "眼镜", "手套", "帽子", "鸭舌帽", "渔夫帽", "棒球帽", "针织帽", "beanie", "scarf", "sunglasses"])) return "apparel_accessory";
+    if (containsAny(name, ["鞋", "sneaker", "shoe", "靴", "拖鞋"])) return "shoes";
     if (containsAny(name, ["背心", "t恤", "短袖", "半袖", "衬衫", "polo", "上衣", "shirt", "tee"])) return "tops";
     if (containsAny(name, ["裤", "pants", "trouser", "jeans", "shorts"])) return "pants";
     if (containsAny(name, ["裙", "dress", "skirt"])) return "dress";
-    if (containsAny(name, ["外套", "夹克", "冲锋衣", "羽绒", "卫衣", "jacket", "coat"])) return "outerwear";
+    if (containsAny(name, ["外套", "夹克", "冲锋衣", "硬壳", "软壳", "羽绒服", "羽绒", "抓绒", "抓绒衣", "风衣", "防风衣", "防晒衣", "卫衣", "jacket", "coat", "fleece", "softshell", "hardshell"])) return "outerwear";
     if (containsAny(name, ["内衣", "内裤", "文胸", "bra", "睡衣", "家居服"])) return "underwear";
     if (containsAny(sourceValue, ["鞋", "sneaker", "shoe", "靴", "拖鞋"])) return "shoes";
     if (containsAny(sourceValue, ["裤", "pants", "trouser", "jeans", "shorts"])) return "pants";
     if (containsAny(sourceValue, ["裙", "dress", "skirt"])) return "dress";
-    if (containsAny(sourceValue, ["外套", "夹克", "冲锋衣", "羽绒", "卫衣", "jacket", "coat"])) return "outerwear";
+    if (containsAny(sourceValue, ["外套", "夹克", "冲锋衣", "硬壳", "软壳", "羽绒服", "羽绒", "抓绒", "抓绒衣", "风衣", "防风衣", "防晒衣", "卫衣", "jacket", "coat", "fleece", "softshell", "hardshell"])) return "outerwear";
     if (containsAny(sourceValue, ["内衣", "内裤", "文胸", "bra", "睡衣", "家居服"])) return "underwear";
     if (containsAny(sourceValue, ["背心", "马甲", "T恤", "短袖", "半袖", "衬衫", "shirt", "polo", "上衣"])) return "tops";
-    if (containsAny(sourceValue, ["帽", "包", "手套", "围巾", "口罩", "太阳镜", "眼镜", "配件", "cap", "bag", "accessory", "scarf", "sunglasses"])) return "apparel_accessory";
+    if (containsAny(sourceValue, ["帽", "包", "双肩包", "背包", "书包", "登山包", "手套", "围巾", "口罩", "太阳镜", "眼镜", "配件", "cap", "bag", "backpack", "accessory", "scarf", "sunglasses"])) return "apparel_accessory";
     return "other_apparel";
   }
 
@@ -433,7 +435,7 @@ function classifyProductType({ department, sourceCategory, sourceSubcategory, te
     const furnitureIdentity = `${name} ${sourceSubcategory}`;
     if (containsAny(furnitureIdentity, ["沙发", "sofa"])) return "sofa";
     if (containsAny(furnitureIdentity, ["床", "bed", "mattress"])) return "bed";
-    if (containsAny(furnitureIdentity, ["skogsta", "斯古塔", "椅", "凳", "chair"]) || containsAny(sourceCategory, ["seating"])) return "chair";
+    if (containsAny(furnitureIdentity, ["skogsta", "斯古塔", "按摩椅", "椅", "凳", "chair"]) || containsAny(sourceCategory, ["seating"])) return "chair";
     if (containsAny(furnitureIdentity, ["桌", "table", "desk"]) || containsAny(sourceCategory, ["tables", "desks"])) return "table";
     if (containsAny(furnitureIdentity, ["柜", "架", "收纳", "storage", "shelf", "cabinet"]) || containsAny(sourceCategory, ["storage furniture", "storage"])) return "storage";
     // IKEA and similar feeds use model names with no product noun. Use an
@@ -450,7 +452,7 @@ function classifyProductType({ department, sourceCategory, sourceSubcategory, te
 
   if (department === "home_goods") {
     if (containsAny(details, ["擦拭布", "清洁布"])) return "home_accessory";
-    if (containsAny(sourceValue, ["碗", "盘", "杯", "筷", "刀叉", "砧板", "锅", "厨具", "餐具"])) return "tableware";
+    if (containsAny(sourceValue, ["碗", "盘", "杯", "保温杯", "焖烧杯", "水杯", "马克杯", "随行杯", "水壶", "筷", "刀叉", "砧板", "锅", "厨具", "餐具"])) return "tableware";
     if (containsAny(details, ["床品", "床上用品", "床单", "被套", "被子", "褥垫", "枕套", "靠垫", "毛巾"])) return "home_textile";
     if (containsAny(details, ["衣架", "晾衣架", "木器护理", "木油", "收纳", "vårda", "瓦尔达"])) return "home_organization";
     if (containsAny(details, ["香薰", "蜡烛", "扩香", "花瓶", "装饰", "地毯", "镜子"])) return "home_decor";

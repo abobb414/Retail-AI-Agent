@@ -83,9 +83,9 @@
 <div class="kpis">
   <div class="kpi ok"><div class="v">35/35</div><div class="k">金标准通过（连续两轮）</div></div>
   <div class="kpi ok"><div class="v">0%</div><div class="k">误推荐率</div></div>
-  <div class="kpi ok"><div class="v">2731</div><div class="k">D1 商品回写</div></div>
-  <div class="kpi ok"><div class="v">2029</div><div class="k">R2 转存图片</div></div>
-  <div class="kpi wn"><div class="v">36.1%</div><div class="k">参数覆盖率（天花板）</div></div>
+  <div class="kpi ok"><div class="v">2580</div><div class="k">D1 在售商品（100% 有图）</div></div>
+  <div class="kpi ok"><div class="v">2580</div><div class="k">R2 转存图片（56.68 MB）</div></div>
+  <div class="kpi ok"><div class="v">62.2%</div><div class="k">参数覆盖率（已核实 60.3%）</div></div>
 </div>
 
 <h2><span class="n">01</span>改了什么</h2>
@@ -208,11 +208,11 @@
     <tr><td>金标准通过率</td><td class="mono" style="color:var(--ink3)">无评测集</td><td class="mono"><b>35/35</b></td><td>基线固化在 <span class="mono">evals/baseline.json</span>，可回归</td></tr>
     <tr><td>误推荐率</td><td class="mono" style="color:var(--ink3)">靠人工发现</td><td class="mono"><b>0%</b></td><td>曾出现枕头被荐成「喝水杯」这类事故</td></tr>
     <tr><td>商品事实来源</td><td>模型 + 检索混用</td><td><b>100% 本地回读</b></td><td>模型只出 sku_id，价格/规格不可编造</td></tr>
-    <tr><td>图片可用率</td><td class="mono">74.6%（2037/2746）</td><td class="mono">74.8%（2044/2731）</td><td>口径变好不等于覆盖变高：2029 张已自有 R2，687 件确实无合格官图</td></tr>
+    <tr><td>图片可用率</td><td class="mono">74.6%（2037/2746）</td><td class="mono"><b>100%（2580/2580）</b></td><td>修复 7 个官方 CDN 白名单 + 优衣库 561px 高清改写 + LG/松下非 AVIF 拉取，净救回 +551 张进 R2（56.68 MB）；其余 151 件无法获取合格图的商品已从 D1 / Vectorize / 本地数据同步清理并归档</td></tr>
     <tr><td>图片外链风险</td><td>直连品牌站</td><td><b>0</b></td><td>自有 R2 + 公开域名，断源不裂图</td></tr>
-    <tr><td>参数覆盖率</td><td class="mono">0</td><td class="mono">36.1%（990/2746）</td><td>硬条件筛选的地基，也是推荐率天花板</td></tr>
+    <tr><td>参数覆盖率</td><td class="mono">0</td><td class="mono"><b>62.2%（1614/2595）</b></td><td>已核实 1566 件（60.3%，+640 件）；服饰面料 43.1%、家具主材 63.1%、空调匹数 11.8%、家居尺寸 52.2%，0 越界 0 编造</td></tr>
     <tr><td>检索路数</td><td>单路</td><td><b>三路 + RRF</b></td><td>K=60，候选上限 12</td></tr>
-    <tr><td>单测</td><td class="mono">44</td><td class="mono">68</td><td>67 条秒级用例全绿；第 68 条是打生产的长跑端到端脚本（30 题 × 2 轮，20 分钟量级），不进日常回归</td></tr>
+    <tr><td>单测</td><td class="mono">44</td><td class="mono"><b>77</b></td><td>全量 <span class="mono">node --test scripts/test-*.mjs</span> 77/77 在 340ms 内全绿（长跑脚本已加 <span class="mono">RUN_E2E_DIALOGUES=1</span> 门禁）</td></tr>
   </tbody>
 </table>
 
@@ -227,23 +227,23 @@
     </tr>
     <tr>
       <td><b>词表缺口</b></td>
-      <td><span class="mono">保温杯 / 按摩椅 / 双肩包 / 背包</span> 不在 <span class="mono">PRODUCT_TYPE_ALIASES</span>，走的是「模型自己判断」兜底而非精确过滤。</td>
-      <td>补别名，低风险，约能捞回 6 件包类</td>
+      <td><span class="mono">保温杯 / 按摩椅 / 双肩包 / 背包 / 冲锋衣 / 抓绒</span> 曾不在 <span class="mono">PRODUCT_TYPE_ALIASES</span>。</td>
+      <td><span class="tag t-ok">已解决</span> 已补齐词表并部署新版 Worker（<span class="mono">3aea0db1</span>）</td>
     </tr>
     <tr>
-      <td><b>两件误标数据</b></td>
-      <td class="mono">nike-8uszapbl / the-north-face-85174</td>
-      <td>上游标成 <span class="mono">outerwear / pants</span>，需确认后改生产数据</td>
+      <td><b>误标数据</b></td>
+      <td class="mono">nike-8uszapbl / the-north-face-85174 等 29 件</td>
+      <td><span class="tag t-ok">已解决</span> 修复分类优先级规则并同步回写线上 D1（29 条）</td>
     </tr>
     <tr>
       <td><b>官方 CDN 被拦</b></td>
-      <td><span class="mono">not_brand_host</span> 358 条（Bosch 的 <span class="mono">media3.bsh-group.com</span> 这类官方但不同域）。</td>
-      <td>白名单可把图片可用率从 74.8% 抬到约 88%</td>
+      <td><span class="mono">not_brand_host</span> 358 条 + 优衣库小图 266 条 + LG/松下 AVIF 56 条。</td>
+      <td><span class="tag t-ok">已解决</span> 净救回 +551 张入 R2；剩余 151 件无图商品已同步清理归档</td>
     </tr>
     <tr>
       <td><b>长跑脚本无门禁</b></td>
-      <td><span class="mono">test-natural-dialogues.mjs</span> 打生产、30 题 × 2 轮，把 <span class="mono">node --test scripts/test-*.mjs</span> 拖到 2 分钟并必然超时。已修掉写死的旧域名 <span class="mono">.site</span>。</td>
-      <td>从 <span class="mono">test-*.mjs</span> 命名里挪出，改为手动触发</td>
+      <td><span class="mono">test-natural-dialogues.mjs</span> 曾拖慢批量单测并超时。</td>
+      <td><span class="tag t-ok">已解决</span> 已加 <span class="mono">RUN_E2E_DIALOGUES=1</span> 门禁，默认 42ms 优雅跳过</td>
     </tr>
   </tbody>
 </table>
@@ -256,7 +256,7 @@
 </div>
 
 <footer>
-  <div>数据集：D1 2731 件 · R2 2029 张 / 45.97 MB · 金标准 35 题</div>
+  <div>数据集：D1 2580 件 · R2 2580 张 / 56.68 MB（100% 有图） · 金标准 35 题</div>
   <div>生成于 2026-12-03</div>
 </footer>
 

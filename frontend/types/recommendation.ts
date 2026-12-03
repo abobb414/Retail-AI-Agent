@@ -67,5 +67,9 @@ export interface ChatMessage {
    * 只有真的联网查过才有值；商品事实仍然完全来自本地库。
    */
   ambientNote?: string
+  /** 助手本轮三态决策结果，用于驱动前端差异化交互（如 clarify 快捷追问）。 */
+  status?: 'recommend' | 'clarify' | 'abstain'
+  /** clarify 态下提供的快捷追问胶囊选项（最多 4 个，每个 ≤ 16 字）。 */
+  quick_replies?: string[]
   recommendation: Recommendation | null
 }

@@ -22,7 +22,7 @@ export const MAX_ASPECT = 2.1
 export const IMAGE_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
 
-export const IMAGE_ACCEPT = 'image/avif,image/webp,image/*,*/*;q=0.8'
+export const IMAGE_ACCEPT = 'image/webp,image/jpeg,image/png,image/*,*/*;q=0.8'
 
 /**
  * host 后缀 → Referer。镜像 imageProxy.ts 的 `getImageRequestHeaders`。
@@ -34,6 +34,7 @@ export const REFERER_RULES = [
   { suffix: 'quanyou.com.cn', referer: 'https://www.quanyou.com.cn/' },
   { suffix: 'aliyuncs.com', referer: 'https://www.quanyou.com.cn/' },
   { suffix: 'tcl.com', referer: 'https://www.tcl.com/' },
+  { suffix: 'uniqlo.cn', referer: 'https://www.uniqlo.cn/' },
 ]
 
 /** 与 imageProxy.ts 的 getImageRequestHeaders 同口径。 */
@@ -140,6 +141,13 @@ const BRAND_ALIASES = {
   tcl: ['tcl'],
   jbl: ['jbl'],
   群晖: ['synology'],
+  bosch: ['bosch', 'bsh'],
+  xiaomi: ['xiaomi', 'mi'],
+  'the north face': ['thenorthface'],
+  lg: ['lg'],
+  'ge appliances': ['geappliances', 'bigcommerce'],
+  thuma: ['thuma', 'ctfassets'],
+  panasonic: ['panasonic', 'shopify'],
 }
 
 const EXTRA_TRUSTED_HOSTS = []
