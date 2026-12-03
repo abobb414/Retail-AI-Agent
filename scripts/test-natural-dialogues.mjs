@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-const endpoint = process.env.FRONTEND_CHAT_URL ?? "https://retail.abobb.site/api/chat";
+const endpoint = process.env.FRONTEND_CHAT_URL ?? "https://retail.abobb.com/api/chat";
 
 const cases = [
   { id: "01", category: "服饰/跑步鞋", turns: ["我想找双男士跑步鞋，先控制在500以内", "如果800能买到合适的也可以"], budgetNumbers: [500, 800], product: /跑步鞋|跑鞋/ },

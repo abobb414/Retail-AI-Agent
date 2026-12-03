@@ -65,6 +65,7 @@ import {
   checkSceneConstraints,
   describeSceneConstraints,
   hasSceneConstraints,
+  parseSceneConstraints,
   resolveSceneConstraints,
   type AmbientConstraintInput,
   type SceneConstraints,
