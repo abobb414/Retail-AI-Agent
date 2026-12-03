@@ -120,20 +120,21 @@ function getRecommendations(message: ChatMessage): Recommendation[] {
 }
 
 /**
- * 仅对最后一条且非流式中的 clarify 助手消息展示快捷追问胶囊，
+ * 仅对最后一条且非流式中的 clarify / abstain 助手消息展示快捷胶囊，
  * 发出下一句后自动消失，避免历史对话里按钮刷屏。
  */
 function getQuickReplies(message: ChatMessage, index: number): string[] {
   if (index !== props.messages.length - 1) return []
   if (message.role !== 'assistant' || message.isStreaming) return []
-  if (message.status && message.status !== 'clarify') return []
+  if (message.status && message.status !== 'clarify' && message.status !== 'abstain') return []
   if (getRecommendations(message).length > 0) return []
   if (!Array.isArray(message.quick_replies) || message.quick_replies.length === 0) return []
 
+  const limit = message.status === 'abstain' ? 3 : 2
   return message.quick_replies
     .map((item) => (typeof item === 'string' ? item.trim() : ''))
     .filter(Boolean)
-    .slice(0, 2)
+    .slice(0, limit)
 }
 
 /**

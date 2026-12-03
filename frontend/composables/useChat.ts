@@ -1,7 +1,9 @@
 import type { ChatMessage, Recommendation } from '~/types/recommendation'
-
-const welcomeMessage = '欢迎来到灵感买手店。你可以说一个品类，也可以说一个场景；如果信息还不够，我会先问一句再推荐。'
-const quickPrompts = ['给我推荐半袖', '想找一把办公椅', '小卧室想更舒服']
+import {
+  SHOWCASE_PRESETS,
+  getShowcasePreset,
+  type ShowcaseId,
+} from '~/constants/showcases'
 
 interface StreamTarget {
   assistantMessage: ChatMessage
@@ -110,16 +112,21 @@ function applyServerEvent(rawEvent: string, { assistantMessage, activeRecommenda
   }
 }
 
-function welcomeMessages(): ChatMessage[] {
-  return [{ id: 1, role: 'assistant', content: welcomeMessage, recommendation: null }]
+function welcomeMessages(showcaseId: ShowcaseId): ChatMessage[] {
+  const preset = getShowcasePreset(showcaseId)
+  return [{ id: 1, role: 'assistant', content: preset.welcomeMessage, recommendation: null }]
 }
 
 export function useChat() {
+  const activeShowcaseId = ref<ShowcaseId>('all')
+  const activeShowcase = computed(() => getShowcasePreset(activeShowcaseId.value))
+  const quickPrompts = computed(() => activeShowcase.value.prompts)
+
   const draft = ref('')
   const isStreaming = ref(false)
   const nextId = ref(2)
   const activeRecommendation = ref<Recommendation | null>(null)
-  const messages = ref<ChatMessage[]>(welcomeMessages())
+  const messages = ref<ChatMessage[]>(welcomeMessages(activeShowcaseId.value))
   const recommendedSkuIds = new Set<string>()
 
   function resetChat() {
@@ -128,7 +135,15 @@ export function useChat() {
     nextId.value = 2
     activeRecommendation.value = null
     recommendedSkuIds.clear()
-    messages.value = welcomeMessages()
+    messages.value = welcomeMessages(activeShowcaseId.value)
+  }
+
+  function selectShowcase(id: ShowcaseId) {
+    if (isStreaming.value || activeShowcaseId.value === id) {
+      return
+    }
+    activeShowcaseId.value = id
+    resetChat()
   }
 
   async function sendMessage(overrideText?: string) {
@@ -172,6 +187,7 @@ export function useChat() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: requestMessages,
+          showcase: activeShowcaseId.value,
           ...(excludedSkuIds.length > 0 ? { excluded_sku_ids: excludedSkuIds } : {}),
         }),
       })
@@ -217,11 +233,15 @@ export function useChat() {
 
   return {
     activeRecommendation,
+    activeShowcase,
+    activeShowcaseId,
     draft,
     isStreaming,
     messages,
     quickPrompts,
     resetChat,
+    selectShowcase,
     sendMessage,
+    showcases: SHOWCASE_PRESETS,
   }
 }

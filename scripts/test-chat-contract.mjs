@@ -23,6 +23,18 @@ import {
 } from '../frontend/server/utils/llmSelect.ts'
 import { verifySelection } from '../frontend/server/utils/verifyRecommendation.ts'
 import { cacheHitRate } from '../frontend/server/utils/pipelineMetrics.ts'
+import {
+  buildAbstainQuickReplies,
+  buildEmptyCatalogFallback,
+  buildRelaxedProbeQuery,
+} from '../frontend/server/utils/abstainFallback.ts'
+import {
+  buildBundleSlotQueries,
+  buildRetrievalQuery,
+  isSwapOrCheaperIntent,
+  sanitizeExcludedSkuIds,
+} from '../frontend/server/utils/chatStream.ts'
+import { SHOWCASE_PRESETS, getShowcasePreset } from '../frontend/constants/showcases.ts'
 
 function candidate(overrides = {}) {
   return {
@@ -353,4 +365,95 @@ test('上游 LLM 402 / Insufficient Balance / 429 / 超时 / 5xx 错误脱敏不
 test('缓存命中率：没有 usage 时返回 -1 而不是 0', () => {
   assert.equal(cacheHitRate(0, 0), -1)
   assert.equal(cacheHitRate(800, 200), 0.8)
+})
+
+// ───────────────────────── 空结果 / abstain 克制兜底 ─────────────────────────
+
+test('空结果兜底：有品类但预算过高时告知真实在售价格带并给放宽按钮', () => {
+  assert.equal(
+    buildRelaxedProbeQuery({ department: 'furniture', product_type: 'chair', budget: 10000 }),
+    '座椅',
+  )
+
+  const res = buildEmptyCatalogFallback({
+    query: '办公椅万元',
+    profile: { department: 'furniture', product_type: 'chair', budget: 10000 },
+    constraintsNote: '预算 10000 元',
+    relaxedCandidates: [
+      candidate({ department: 'furniture', price: 399, price_display: '¥399' }),
+      candidate({ sku_id: 'sku-2', department: 'furniture', price: 2499, price_display: '¥2,499' }),
+    ],
+    defaultAbstainText: '默认拒答',
+    defaultClarifyText: '默认追问',
+  })
+
+  assert.equal(res.status, 'abstain')
+  assert.match(res.text, /¥399–¥2,499/)
+  assert.deepEqual(res.quickReplies, ['看看店内高配座椅', '看看店内热门座椅'])
+})
+
+test('空结果兜底：跨品类无货或无法识别品类时给门店主打品类入口', () => {
+  const unknown = buildEmptyCatalogFallback({
+    query: '飞机杯',
+    profile: { department: null, product_type: null, budget: null },
+    constraintsNote: '',
+    relaxedCandidates: [],
+    defaultAbstainText: '默认拒答',
+    defaultClarifyText: '默认追问',
+  })
+
+  assert.equal(unknown.status, 'clarify')
+  assert.equal(unknown.text, '默认追问')
+  assert.equal(unknown.quickReplies.length, 3)
+
+  const abstainChips = buildAbstainQuickReplies({
+    query: '飞机杯',
+    profile: { department: null, product_type: null, budget: null },
+    candidates: [candidate()],
+  })
+  assert.equal(abstainChips.length, 3)
+})
+
+test('验钞机 budget_exceeded 拦截时生成放宽预算快捷按钮', () => {
+  const chips = buildAbstainQuickReplies({
+    query: '500元以内的办公椅',
+    profile: { department: 'furniture', product_type: 'chair', budget: 500 },
+    candidates: [candidate({ department: 'furniture', price: 899 })],
+    verifyRejectReason: 'budget_exceeded',
+  })
+
+  assert.deepEqual(chips, ['放宽预算看座椅', '看看性价比座椅'])
+})
+
+// ───────────────────────── 拆出工具与垂类样板间契约 ─────────────────────────
+
+test('chatStream 纯函数：独立商品请求不串联旧轮次、套装拆槽与换一款识别正常', () => {
+  const standalone = buildRetrievalQuery([
+    { role: 'user', content: '下周去五台山穿什么' },
+    { role: 'user', content: '预算 1500 以内推荐一款办公椅' },
+  ])
+  assert.equal(standalone, '预算 1500 以内推荐一款办公椅')
+
+  const followUp = buildRetrievalQuery([
+    { role: 'user', content: '推荐一款耳机' },
+    { role: 'user', content: '入耳式，预算 1000 内' },
+  ])
+  assert.equal(followUp, '推荐一款耳机；入耳式，预算 1000 内')
+
+  assert.equal(buildBundleSlotQueries('下周去五台山徒步，帮我配一套防风保暖穿搭').length, 3)
+  assert.equal(isSwapOrCheaperIntent('太贵了，找个平替'), true)
+  assert.deepEqual(sanitizeExcludedSkuIds([' sku-1 ', 'sku-1', '', null, 'sku-2']), ['sku-1', 'sku-2'])
+})
+
+test('垂类样板间配置：默认全店 + 三个垂类专场均包含范围说明与 3 条高光示例', () => {
+  assert.equal(SHOWCASE_PRESETS.length, 4)
+  for (const preset of SHOWCASE_PRESETS) {
+    assert.ok(preset.scopeNote.length > 0)
+    assert.ok(preset.welcomeMessage.length > 0)
+    assert.equal(preset.prompts.length, 3)
+    for (const p of preset.prompts) {
+      assert.ok(p.tag.length > 0 && p.text.length > 0)
+    }
+  }
+  assert.equal(getShowcasePreset('outdoor').id, 'outdoor')
 })
