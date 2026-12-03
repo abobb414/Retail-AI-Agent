@@ -42,17 +42,17 @@
             <div v-if="messages.length === 1" class="mb-3 space-y-2.5">
               <!-- 垂类样板间切换 + 在售范围提示 -->
               <div class="showcase-bar flex flex-wrap items-center justify-between gap-2">
-                <div class="inline-flex flex-wrap items-center gap-1.5" role="tablist" aria-label="导购专场切换">
+                <div class="inline-flex flex-wrap items-center gap-2" role="tablist" aria-label="导购专场切换">
                   <button
                     v-for="item in showcases"
                     :key="item.id"
                     type="button"
                     role="tab"
                     :aria-selected="activeShowcaseId === item.id"
-                    class="showcase-tab ui-label rounded-full px-3 py-1 font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
+                    class="showcase-tab ui-meta rounded-full px-4 py-2 font-medium transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50"
                     :class="activeShowcaseId === item.id
                       ? 'showcase-tab-active'
-                      : 'border border-white/75 bg-white/55 text-slate-500 hover:bg-white/80 hover:text-slate-700'"
+                      : 'border border-white/70 bg-white/65 text-slate-500 shadow-[0_12px_28px_rgba(130,145,160,0.10)] hover:bg-white/85 hover:text-slate-700'"
                     :disabled="isStreaming"
                     @click="selectShowcase(item.id)"
                   >
@@ -251,15 +251,14 @@ onMounted(() => {
   margin-top: 4px;
 }
 
-.showcase-bar {
-  /* 与下方 quick-prompt（1px border + px-3.5）内部的标签气泡左边缘严格对齐 */
-  padding-left: calc(0.875rem + 1px);
+.showcase-tab {
+  backdrop-filter: blur(18px);
 }
 
 .showcase-tab-active {
   background: linear-gradient(180deg, rgba(238, 250, 243, 0.96), rgba(226, 245, 235, 0.9));
   border: 1px solid rgba(196, 228, 212, 0.95);
-  box-shadow: 0 6px 16px rgba(140, 156, 176, 0.09);
+  box-shadow: 0 12px 28px rgba(130, 145, 160, 0.10);
   color: #2f5e4b;
 }
 
