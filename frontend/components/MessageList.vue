@@ -382,6 +382,16 @@ onMounted(scrollToBottom)
 
 .swap-actions {
   margin-top: 0.15rem;
+  /* 与推荐卡片内（1px border + px-5）的「查看官网」按钮左边缘严格对齐 */
+  padding-left: calc(1.25rem + 1px);
+}
+
+.swap-actions .quick-reply-chip {
+  align-items: center;
+  display: inline-flex;
+  font-weight: 500;
+  line-height: inherit;
+  padding: 0.5rem 1rem;
 }
 
 .quick-reply-chip {

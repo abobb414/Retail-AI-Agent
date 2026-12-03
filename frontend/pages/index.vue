@@ -70,16 +70,13 @@
                   v-for="(prompt, i) in quickPrompts"
                   :key="`${activeShowcaseId}-${prompt.text}`"
                   type="button"
-                  class="quick-prompt ui-meta inline-flex items-center gap-2 rounded-full border border-white/70 bg-white/65 px-3.5 py-2 font-medium text-slate-600 shadow-[0_12px_28px_rgba(130,145,160,0.10)] transition hover:-translate-y-0.5 hover:bg-white/85 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-50 entrance-prompt"
+                  class="quick-prompt ui-meta rounded-full border border-white/70 bg-white/65 px-4 py-2 font-medium text-slate-600 shadow-[0_12px_28px_rgba(130,145,160,0.10)] transition hover:-translate-y-0.5 hover:bg-white/85 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-50 entrance-prompt"
                   :class="{ 'entrance-prompt-visible': entranceActive }"
                   :style="{ '--prompt-delay': `${0.34 + i * 0.06}s` }"
                   :disabled="isStreaming"
                   @click="sendMessage(prompt.text)"
                 >
-                  <span class="rounded-full bg-slate-100/90 px-2 py-0.5 text-[11px] font-medium text-slate-500">
-                    {{ prompt.tag }}
-                  </span>
-                  <span>{{ prompt.text }}</span>
+                  {{ prompt.text }}
                 </button>
               </div>
             </div>
