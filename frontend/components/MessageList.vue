@@ -133,7 +133,7 @@ function getQuickReplies(message: ChatMessage, index: number): string[] {
   return message.quick_replies
     .map((item) => (typeof item === 'string' ? item.trim() : ''))
     .filter(Boolean)
-    .slice(0, 4)
+    .slice(0, 2)
 }
 
 /**
@@ -384,24 +384,23 @@ onMounted(scrollToBottom)
 }
 
 .quick-reply-chip {
-  backdrop-filter: blur(14px);
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(16, 185, 129, 0.24);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(248, 252, 250, 0.8));
+  border: 1px solid rgba(215, 232, 223, 0.78);
   border-radius: 9999px;
-  box-shadow: 0 8px 20px rgba(130, 145, 160, 0.09);
-  color: #334155;
+  box-shadow: 0 6px 16px rgba(140, 156, 176, 0.08);
+  color: #475569;
   cursor: pointer;
-  font-weight: 500;
-  line-height: 1.3;
-  padding: 0.42rem 0.9rem;
-  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+  font-weight: 450;
+  line-height: 1.35;
+  padding: 0.4rem 0.95rem;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
 }
 
 .quick-reply-chip:hover:not(:disabled) {
-  background: rgba(236, 253, 245, 0.92);
-  border-color: rgba(5, 150, 105, 0.45);
-  box-shadow: 0 10px 24px rgba(16, 185, 129, 0.12);
-  color: #065f46;
+  background: linear-gradient(180deg, rgba(238, 250, 243, 0.96), rgba(226, 245, 235, 0.9));
+  border-color: rgba(196, 228, 212, 0.95);
+  box-shadow: 0 8px 18px rgba(140, 156, 176, 0.1);
+  color: #2f5e4b;
   transform: translateY(-1px);
 }
 
