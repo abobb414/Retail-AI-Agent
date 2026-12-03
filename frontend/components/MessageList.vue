@@ -386,24 +386,18 @@ onMounted(scrollToBottom)
   padding-left: calc(1.25rem + 1px);
 }
 
-.swap-actions .quick-reply-chip {
-  align-items: center;
-  display: inline-flex;
-  font-weight: 500;
-  line-height: inherit;
-  padding: 0.5rem 1rem;
-}
-
 .quick-reply-chip {
+  align-items: center;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(248, 252, 250, 0.8));
   border: 1px solid rgba(215, 232, 223, 0.78);
   border-radius: 9999px;
   box-shadow: 0 6px 16px rgba(140, 156, 176, 0.08);
   color: #475569;
   cursor: pointer;
-  font-weight: 450;
-  line-height: 1.35;
-  padding: 0.4rem 0.95rem;
+  display: inline-flex;
+  font-weight: 500;
+  line-height: inherit;
+  padding: 0.5rem 1rem;
   transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
 }
 
