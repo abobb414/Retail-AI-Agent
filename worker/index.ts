@@ -1026,6 +1026,7 @@ export async function retrieveProductsForMessage(
   const prioritizeVerified =
     hasSceneConstraints(constraints) &&
     constrained.some((product) => product.constraint_status === "verified");
+  const preferCheaper = /平替|更便宜|便宜点|便宜些|太贵|贵了|低价|性价比/.test(message);
 
   const sorted = constrained.sort((left, right) => {
     if (prioritizeVerified) {
@@ -1034,6 +1035,9 @@ export async function retrieveProductsForMessage(
       if (leftTier !== rightTier) {
         return leftTier - rightTier;
       }
+    }
+    if (preferCheaper && left.price !== right.price) {
+      return left.price - right.price;
     }
     return right.rank_score - left.rank_score;
   });
