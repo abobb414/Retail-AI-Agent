@@ -1,5 +1,5 @@
 <template>
-  <div class="chat-page flex min-h-[100dvh] flex-col">
+  <div class="chat-page flex h-[100dvh] flex-col overflow-hidden">
     <!-- 品牌锁合钉在**整页**左上角（卡片之外），沿用 start.abobb.site 顶栏的规格与左右留白 -->
     <header class="page-topbar">
       <div class="brand-lockup">
@@ -32,7 +32,7 @@
     </header>
 
     <div class="shell-area">
-      <div class="chat-shell flex min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden bg-white/52 shadow-[0_40px_100px_rgba(86,119,153,0.16)] backdrop-blur-[24px] sm:rounded-[36px]" :class="{ 'entrance': entranceActive }">
+      <div class="chat-shell flex min-h-0 w-full max-w-6xl flex-1 flex-col overflow-hidden border border-white/80 bg-white/75 shadow-[0_12px_36px_rgba(148,163,184,0.08)] sm:rounded-[36px]" :class="{ 'entrance': entranceActive }">
         <div class="flex min-h-0 flex-1 flex-col overflow-hidden entrance-body">
           <MessageList :messages="messages" :disabled="isStreaming" @quick-reply="sendMessage" />
         </div>
@@ -101,7 +101,8 @@ onMounted(() => {
     radial-gradient(circle at 72% 82%, rgba(194, 231, 255, 0.32), transparent 24%);
   display: flex;
   flex-direction: column;
-  min-height: 100dvh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 /* ── 页面级顶栏 ─────────────────────────────────────
