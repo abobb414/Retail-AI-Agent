@@ -36,20 +36,39 @@ function applyServerEvent(rawEvent: string, { assistantMessage, activeRecommenda
 
   if (eventName === 'chunk' && data.text) {
     assistantMessage.content += data.text
+    // 已经有正文了，阶段提示就没必要了 —— 留着反而像「还在等」。
+    assistantMessage.stage = undefined
+    return
+  }
+
+  if (eventName === 'stage' && data.label) {
+    // 阶段事件只对「还没有正文」的那段等待有意义。
+    assistantMessage.stage = data.label
     return
   }
 
   if (eventName === 'product' && data.product) {
     assistantMessage.recommendation = data.product
+    assistantMessage.stage = undefined
     activeRecommendation.value = data.product
     return
   }
 
-  // 非定品阶段（思考中 / 追问）没有卡片，清掉上一轮残留。
-  if (eventName === 'meta' && data.stage && data.stage !== 'rag_recommendation') {
-    assistantMessage.recommendation = null
-    activeRecommendation.value = null
+  if (eventName === 'done') {
+    assistantMessage.stage = undefined
     return
+  }
+
+  // meta 可能带两类信息：卡片是否保留、本轮是否参考了实时天气。
+  if (eventName === 'meta') {
+    if (data.ambient_note) assistantMessage.ambientNote = data.ambient_note
+
+    // 非定品阶段（思考中 / 追问 / 无货）没有卡片，清掉上一轮残留。
+    if (data.stage && data.stage !== 'rag_recommendation') {
+      assistantMessage.recommendation = null
+      activeRecommendation.value = null
+      return
+    }
   }
 
   if (eventName === 'error') {

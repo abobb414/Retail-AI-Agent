@@ -36,6 +36,8 @@ export interface Env {
   DB: D1Database;
   VECTOR_INDEX: VectorizeIndex;
   AI: Ai;
+  /** 商品图 R2 桶（可选：未绑定时 Worker 只是不做回源，不影响检索）。 */
+  PRODUCT_IMAGES?: R2Bucket;
   /** 商品入库口令（wrangler secret put INGEST_TOKEN）。未配置则入库接口整体关闭。 */
   INGEST_TOKEN?: string;
 }
@@ -53,6 +55,20 @@ import {
   type Gender,
   type RequestProfile,
 } from "./catalogTaxonomy.ts";
+import {
+  buildSpecBadges,
+  parseSpecsJson,
+  type SpecBadge,
+  type SpecRecord,
+} from "./specSchemas.ts";
+import {
+  checkSceneConstraints,
+  describeSceneConstraints,
+  hasSceneConstraints,
+  resolveSceneConstraints,
+  type AmbientConstraintInput,
+  type SceneConstraints,
+} from "./sceneConstraints.ts";
 
 type RawProduct = {
   id: string;
@@ -123,6 +139,12 @@ type ProductRow = {
   gender: Gender | null;
   size_options: string | null;
   attributes: string | null;
+  image_status: string | null;
+  temp_min_c: number | null;
+  weather_protection: string | null;
+  specs_json: string | null;
+  specs_source: string | null;
+  is_verified: number | null;
 };
 
 type ProductContext = {
@@ -144,10 +166,36 @@ type ProductContext = {
   size_options: string[];
   attributes: Record<string, unknown>;
   vector_score: number;
+  /** 图片状态，决定前端是否走品牌规格卡降级。 */
+  image_status: "r2_verified" | "source_verified" | "missing" | "unknown";
+  temp_min_c: number | null;
+  weather_protection: string | null;
+  specs: SpecRecord;
+  specs_source: string | null;
+  is_verified: boolean;
+  /** 已核实参数徽章（最多 3 个），由后端统一算，前端只渲染。 */
+  spec_badges: SpecBadge[];
+  /** 融合排序分（RRF + 软加权），仅用于排序与观测。 */
+  rank_score: number;
+  /** 场景约束判定：verified / unknown（参数缺失）。violated 已被过滤掉。 */
+  constraint_status?: "verified" | "unknown";
+  /** 缺失的条件，用于给模型提示「哪些参数没核实」。 */
+  constraint_missing?: string[];
 };
 
 type ChatPayload = {
   message: string;
+  /**
+   * 实时背景（目前是气温/风力），由前端「只在需要时才联网」查到后带进来。
+   * 它只作为筛选参数参与约束计算，绝不充当商品数据源。
+   */
+  ambient?: AmbientInput | null;
+};
+
+type AmbientInput = {
+  temp_min_c?: number | null;
+  wind_level?: string | null;
+  summary?: string | null;
 };
 
 type AiEmbeddingResponse = {
@@ -157,6 +205,8 @@ type AiEmbeddingResponse = {
 
 type RecommendedProduct = {
   id: string;
+  /** 与 id 同值，显式给出方便前后端统一叫「货号」。 */
+  sku_id: string;
   name: string;
   brand: string;
   category: string;
@@ -164,8 +214,13 @@ type RecommendedProduct = {
   product_type: string;
   gender: Gender | null;
   attributes: Record<string, unknown>;
+  /** 数值价格。红线：这里永远是 > 0 的真实价格，前端拿它做二次断言。 */
+  price: number;
   price_display: string;
   image: string;
+  image_status: "r2_verified" | "source_verified" | "missing" | "unknown";
+  spec_badges: SpecBadge[];
+  is_verified: boolean;
   url: string;
   why_buy: string;
   ideal_for: string[];
@@ -173,10 +228,47 @@ type RecommendedProduct = {
   next_step_tip: string;
 };
 
+/**
+ * 三态输出契约（G2）：recommend / clarify / abstain。
+ * `stage` 是历史字段，前端与 system-test 还在用，故保留并与 status 一一对应。
+ */
+type ChatStatus = "recommend" | "clarify" | "abstain";
+
 type ChatResponse = {
   chat_reply: string;
+  status: ChatStatus;
   recommended_product: RecommendedProduct | null;
   stage?: "clarify_slots" | "rag_recommendation" | "no_vector_match";
+  /** 命中的场景约束（人话版），便于前端显示「我按什么条件筛的」。 */
+  constraints_note?: string;
+};
+
+/** 给 LLM 选品用的候选响应（G1：只注入 Top 8–12 条精简字段）。 */
+type CandidatesResponse = {
+  ok: true;
+  candidates: Array<{
+    sku_id: string;
+    name: string;
+    brand: string;
+    category: string;
+    department: string;
+    price: number;
+    price_display: string;
+    image_status: string;
+    is_verified: boolean;
+    constraint_status: "verified" | "unknown";
+    spec_badges: SpecBadge[];
+    /** 一句话卖点，压缩到 40 字以内，避免把长篇营销文案塞进 prompt。 */
+    highlight: string;
+    url: string;
+    image: string;
+  }>;
+  constraints: {
+    note: string;
+    evidence: string[];
+  };
+  /** 用来做「验钞机」的合法 ID 集合，前端不必再算一遍。 */
+  valid_ids: string[];
 };
 
 class HttpError extends Error {
@@ -193,6 +285,20 @@ const EMBEDDING_DIMENSIONS = 1024;
 const INGEST_BATCH_SIZE = 8;
 const VECTOR_TOP_K = 20;
 const LEXICAL_TOP_K = 120;
+/** 注入给模型 / 返回给前端的候选上限。超过 12 条只会稀释模型注意力。 */
+const MAX_CANDIDATES = 12;
+/** RRF 的平滑常数，业界默认 60。 */
+const RRF_K = 60;
+
+/**
+ * 商品表统一取列。
+ *
+ * 三条检索（结构化 / 词法 / 语义）必须共用同一份列清单 —— 之前是各自手写 SELECT，
+ * 加字段时漏掉一条，那条链路就会静默返回 undefined，前端表现为「有的商品有图有的是空」。
+ */
+const PRODUCT_COLUMNS = `id, vector_id, name, brand, price, price_display, url, description, image,
+       ideal_for, avoid_for, department, product_type, subcategory, gender, size_options, attributes,
+       image_status, temp_min_c, weather_protection, specs_json, specs_source, is_verified`;
 const textEncoder = new TextEncoder();
 
 const jsonHeaders = {
@@ -213,6 +319,14 @@ export default {
     try {
       if (url.pathname === "/api/chat") {
         return await handleChat(request, env);
+      }
+
+      if (url.pathname === "/api/candidates") {
+        return await handleCandidates(request, env);
+      }
+
+      if (url.pathname === "/api/products/by-ids") {
+        return await handleProductsByIds(request, env);
       }
 
       return await handleIngest(request, env);
@@ -282,6 +396,126 @@ async function handleChat(request: Request, env: Env): Promise<Response> {
   }
 
   return jsonResponse(buildRecommendationResponse(payload.message, products[0]), 200);
+}
+
+/** 卡片载荷（Nuxt 验钞机回填时直接用这个形状，不再二次转换）。 */
+function toCardPayload(product: ProductContext) {
+  return {
+    sku_id: product.id,
+    name: product.name,
+    brand: product.brand,
+    category: DEPARTMENT_LABELS[product.department],
+    department: product.department,
+    product_type: product.product_type,
+    gender: product.gender,
+    price: product.price,
+    price_display: product.price_display,
+    image: product.image,
+    image_status: product.image_status,
+    url: product.url,
+    spec_badges: product.spec_badges,
+    is_verified: product.is_verified,
+    ideal_for: product.ideal_for,
+    avoid_for: product.avoid_for,
+  };
+}
+
+/**
+ * 候选接口：给 Nuxt 的「LLM 从候选里挑一款」用（G1/G7）。
+ *
+ * 这个接口是整条链路的事实来源：模型只能从这里给的 sku_id 里选，
+ * 选完再由 /api/products/by-ids 回读一次，卡片字段一律以回读结果为准。
+ */
+async function handleCandidates(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "Method Not Allowed. Please use POST." }, 405, { Allow: "POST, OPTIONS" });
+  }
+
+  const payload = validateChatPayload(await parseJsonBody(request));
+  const startedAt = Date.now();
+  const constraints = resolveSceneConstraints(payload.message, payload.ambient);
+  const profile = detectRequestProfile(payload.message);
+  const products = await retrieveProductsForMessage(env, payload.message, payload.ambient);
+  const retrievalMs = Date.now() - startedAt;
+
+  const candidates = products.slice(0, MAX_CANDIDATES).map((product) => ({
+    sku_id: product.id,
+    name: product.name,
+    brand: product.brand,
+    category: DEPARTMENT_LABELS[product.department],
+    department: product.department,
+    price: product.price,
+    price_display: product.price_display,
+    image_status: product.image_status,
+    is_verified: product.is_verified,
+    constraint_status: product.constraint_status ?? "unknown",
+    spec_badges: product.spec_badges,
+    highlight: truncate(product.description || product.name, 48),
+    url: product.url,
+    image: product.image,
+  }));
+
+  return jsonResponse(
+    {
+      ok: true,
+      candidates,
+      constraints: {
+        note: describeSceneConstraints(constraints),
+        evidence: constraints.evidence,
+      },
+      // 让上层能判断「是没货，还是压根没听懂要买什么」：
+      // 前者 abstain，后者 clarify。
+      profile: {
+        department: profile.department,
+        product_type: profile.productType,
+        budget: profile.budget,
+        gender: profile.gender,
+      },
+      valid_ids: candidates.map((candidate) => candidate.sku_id),
+      retrieval_ms: retrievalMs,
+      candidate_count: candidates.length,
+    },
+    200,
+  );
+}
+
+/** 按 SKU 回读：验钞机与卡片回填的唯一入口。price <= 0 的一律不返回。 */
+async function handleProductsByIds(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "Method Not Allowed. Please use POST." }, 405, { Allow: "POST, OPTIONS" });
+  }
+
+  const body = await parseJsonBody(request);
+  const rawIds = (body as { ids?: unknown })?.ids;
+  const ids = Array.isArray(rawIds)
+    ? [...new Set(rawIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0).map((id) => id.trim()))].slice(0, 30)
+    : [];
+
+  if (ids.length === 0) {
+    throw new HttpError(400, 'Request body must include a non-empty "ids" string array.');
+  }
+
+  const placeholders = ids.map(() => "?").join(", ");
+  const result = await env.DB.prepare(
+    `SELECT ${PRODUCT_COLUMNS}
+     FROM products
+     WHERE price > 0 AND id IN (${placeholders})`,
+  )
+    .bind(...ids)
+    .all<ProductRow>();
+
+  const products = (result.results ?? []).map((row) => toCardPayload(rowToProductContext(row, 0)));
+  const foundIds = new Set(products.map((product) => product.sku_id));
+
+  return jsonResponse(
+    {
+      ok: true,
+      products,
+      // 请求了但查不到（或价格不合法）的 ID —— 调用方据此判断「模型编了货号」。
+      rejected_ids: ids.filter((id) => !foundIds.has(id)),
+    },
+    200,
+  );
 }
 
 async function handleIngest(request: Request, env: Env): Promise<Response> {
@@ -354,7 +588,35 @@ function validateChatPayload(payload: unknown): ChatPayload {
 
   return {
     message: message.trim(),
+    ambient: validateAmbient((payload as Partial<ChatPayload>).ambient),
   };
+}
+
+/**
+ * 实时背景是可选的：字段类型不对就整个丢掉，而不是 400。
+ * 这类补充信息缺失只该让筛选变宽松，不该让整轮对话失败。
+ */
+function validateAmbient(raw: unknown): AmbientInput | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+
+  const source = raw as Record<string, unknown>;
+  const temp = source.temp_min_c;
+  const tempMinC =
+    typeof temp === "number" && Number.isFinite(temp) && temp > -60 && temp < 60 ? temp : null;
+
+  const wind = source.wind_level;
+  const windLevel = typeof wind === "string" && wind.trim() ? wind.trim().slice(0, 20) : null;
+
+  const summary = source.summary;
+  const note = typeof summary === "string" && summary.trim() ? summary.trim().slice(0, 60) : null;
+
+  if (tempMinC === null && !windLevel && !note) {
+    return null;
+  }
+
+  return { temp_min_c: tempMinC, wind_level: windLevel, summary: note };
 }
 
 function parseProductsPayload(payload: unknown): RawProduct[] {
@@ -645,10 +907,9 @@ async function fetchProductsByVectorMatches(
   }
 
   const placeholders = ids.map(() => "?").join(", ");
-  const query = `SELECT id, vector_id, name, brand, price, price_display, url, description, image, ideal_for, avoid_for,
-                        department, product_type, subcategory, gender, size_options, attributes
+  const query = `SELECT ${PRODUCT_COLUMNS}
                  FROM products
-                 WHERE vector_id IN (${placeholders}) OR id IN (${placeholders})`;
+                 WHERE price > 0 AND (vector_id IN (${placeholders}) OR id IN (${placeholders}))`;
   const result = await env.DB.prepare(query).bind(...ids, ...ids).all<ProductRow>();
 
   const rowsByVectorId = new Map(
@@ -669,26 +930,146 @@ async function fetchProductsByVectorMatches(
     .filter((product): product is ProductContext => product !== null);
 }
 
-async function retrieveProductsForMessage(env: Env, message: string): Promise<ProductContext[]> {
-  const structuredProducts = await safeProductSearch("Structured product search failed", () =>
-    fetchProductsByStructuredProfile(env, message),
-  );
-  const lexicalProducts = await safeProductSearch("Lexical product search failed", () =>
-    fetchProductsByLexicalSearch(env, message),
-  );
-  const initialProducts = mergeProducts(structuredProducts, lexicalProducts);
-  const lexicalCandidates = rankProductsForMessage(message, selectCandidateProducts(message, initialProducts));
+/**
+ * 混合检索（G8）。
+ *
+ * 旧实现的 Bug 很致命：词法 SQL 只要命中 ≥ 1 条就直接 return，**再也不跑向量检索**。
+ * 「爬五台山 零下 10 度 防风外套」这种既有语义又带数值的查询，只要碰巧有个词法命中，
+ * 就会被一条弱相关结果截胡，语义召回彻底失效。
+ *
+ * 现在的做法：
+ * 1. 结构化 / 词法 / 语义**三路并行**，谁也不许短路谁；
+ * 2. 各路先用自己的相关性排序，再用 RRF 融合（只看名次，不看分数量纲，
+ *    因为 SQL 的 vector_score=0 和向量检索的 cosine 分数根本不可比）；
+ * 3. 融合后过三道闸：price > 0（红线）、请求画像匹配、场景约束（违反者淘汰）；
+ * 4. 同等相关度下，有稳定图（r2_verified）与已核实参数的商品软加权。
+ */
+export async function retrieveProductsForMessage(
+  env: Env,
+  message: string,
+  ambient?: AmbientConstraintInput | null,
+): Promise<ProductContext[]> {
+  const profile = detectRequestProfile(message);
+  // 实时背景只补用户没说的那部分，且必须与「约束摘要」用同一份结果
+  const constraints = resolveSceneConstraints(message, ambient);
 
-  if (lexicalCandidates.length > 0) {
-    return lexicalCandidates;
+  const [structured, lexical, semantic] = await Promise.all([
+    safeProductSearch("Structured product search failed", () =>
+      fetchProductsByStructuredProfile(env, message),
+    ),
+    safeProductSearch("Lexical product search failed", () =>
+      fetchProductsByLexicalSearch(env, message),
+    ),
+    safeProductSearch("Semantic product search failed", () =>
+      fetchProductsBySemanticSearch(env, message),
+    ),
+  ]);
+
+  // 每一路都先按「与本轮问题的相关性」排序，RRF 才有意义。
+  // 结构化查询没有相关度概念（SQL 返回顺序不确定），用同一套打分函数补上。
+  const fused = fuseRanked([
+    { products: rankProductsForMessage(message, structured), weight: 1.15 },
+    { products: rankProductsForMessage(message, lexical), weight: 1.0 },
+    // 语义召回已经是相似度顺序，不再重排：向量名次本身就是最强的相关性信号。
+    { products: semantic, weight: 1.1 },
+  ]);
+
+  const gatekept = fused
+    .filter((product) => product.price > 0)
+    .filter((product) => productMatchesRequest(product, profile));
+
+  const constrained = applySceneConstraints(gatekept, constraints);
+
+  for (const product of constrained) {
+    applyQualityBoost(product);
   }
 
-  const semanticProducts = await safeProductSearch("Semantic product search failed", () =>
-    fetchProductsBySemanticSearch(env, message),
-  );
-  const mergedProducts = mergeProducts(initialProducts, semanticProducts);
+  return constrained
+    .sort((left, right) => right.rank_score - left.rank_score)
+    .slice(0, MAX_CANDIDATES);
+}
 
-  return rankProductsForMessage(message, selectCandidateProducts(message, mergedProducts));
+/** RRF：把多路有序列表按名次融合。不依赖分数绝对值，适合异构检索源。 */
+export function fuseRanked(groups: Array<{ products: ProductContext[]; weight: number }>): ProductContext[] {
+  const byId = new Map<string, ProductContext>();
+
+  for (const group of groups) {
+    group.products.forEach((product, index) => {
+      const contribution = group.weight / (RRF_K + index + 1);
+      const existing = byId.get(product.id);
+
+      if (existing) {
+        existing.rank_score += contribution;
+        // 语义那一路带着真实 vector_score，别被 SQL 那一路的 0 覆盖掉。
+        if (product.vector_score > existing.vector_score) {
+          existing.vector_score = product.vector_score;
+        }
+        if (!existing.image && product.image) existing.image = product.image;
+      } else {
+        byId.set(product.id, { ...product, rank_score: contribution });
+      }
+    });
+  }
+
+  return [...byId.values()];
+}
+
+/**
+ * 场景约束执行。
+ *
+ * violated（有该参数但不达标）→ 直接淘汰，一步不让；
+ * unknown（该商品缺这个参数）→ 保留、降权，并如实标注「未核实」。
+ * 详见 sceneConstraints.ts 顶部关于「为什么不能一刀切」的说明。
+ */
+export function applySceneConstraints(products: ProductContext[], constraints: SceneConstraints): ProductContext[] {
+  if (!hasSceneConstraints(constraints)) {
+    return products;
+  }
+
+  const kept: ProductContext[] = [];
+
+  for (const product of products) {
+    const check = checkSceneConstraints(
+      {
+        name: product.name,
+        description: product.description,
+        department: product.department,
+        temp_min_c: product.temp_min_c,
+        weather_protection: product.weather_protection,
+        specs: product.specs as Record<string, unknown>,
+      },
+      constraints,
+    );
+
+    if (check.verdict === "violated") {
+      continue;
+    }
+
+    product.constraint_status = check.verdict === "verified" ? "verified" : "unknown";
+    product.constraint_missing = check.missing;
+    kept.push(product);
+  }
+
+  return kept;
+}
+
+/** 同等相关度下的软加权：稳定图 > 原站图 > 无图；已核实参数加成。 */
+function applyQualityBoost(product: ProductContext): void {
+  if (product.image_status === "r2_verified") {
+    product.rank_score *= 1.06;
+  } else if (product.image_status === "source_verified") {
+    product.rank_score *= 1.02;
+  } else if (product.image_status === "missing") {
+    product.rank_score *= 0.94;
+  }
+
+  if (product.is_verified) {
+    product.rank_score *= 1.03;
+  }
+
+  if (product.constraint_status === "verified") {
+    product.rank_score *= 1.05;
+  }
 }
 
 async function fetchProductsByStructuredProfile(env: Env, message: string, ignoreBudget = false): Promise<ProductContext[]> {
@@ -698,7 +1079,8 @@ async function fetchProductsByStructuredProfile(env: Env, message: string, ignor
     return [];
   }
 
-  const conditions = ["department = ?"];
+  // 红线一：0 元 / 未标价商品永远不进候选，写死在 SQL 里而不是靠上层过滤。
+  const conditions = ["price > 0", "department = ?"];
   const bindings: Array<string | number> = [profile.department];
 
   if (profile.productType) {
@@ -712,16 +1094,12 @@ async function fetchProductsByStructuredProfile(env: Env, message: string, ignor
   }
 
   if (profile.budget !== null && !ignoreBudget) {
-    // Keep exact products whose source catalog has no numeric price. They are
-    // valid catalog hits, but the response must disclose that the budget cannot
-    // be verified until the official page is checked.
-    conditions.push("(price IS NULL OR price <= 0 OR (price > 0 AND price <= ?))");
+    conditions.push("price <= ?");
     bindings.push(profile.budget);
   }
 
   const result = await env.DB.prepare(
-    `SELECT id, vector_id, name, brand, price, price_display, url, description, image, ideal_for, avoid_for,
-            department, product_type, subcategory, gender, size_options, attributes
+    `SELECT ${PRODUCT_COLUMNS}
      FROM products
      WHERE ${conditions.join(" AND ")}`,
   )
@@ -747,11 +1125,6 @@ async function safeProductSearch(
 
     return [];
   }
-}
-
-function selectCandidateProducts(message: string, products: ProductContext[]): ProductContext[] {
-  const profile = detectRequestProfile(message);
-  return products.filter((product) => productMatchesRequest(product, profile));
 }
 
 async function findNearestProductForMessage(env: Env, message: string): Promise<ProductContext | null> {
@@ -826,10 +1199,9 @@ async function fetchProductsByLexicalSearch(env: Env, message: string): Promise<
   }
 
   const result = await env.DB.prepare(
-    `SELECT id, vector_id, name, brand, price, price_display, url, description, image, ideal_for, avoid_for,
-            department, product_type, subcategory, gender, size_options, attributes
+    `SELECT ${PRODUCT_COLUMNS}
      FROM products
-     WHERE ${whereClauses.join(" OR ")}
+     WHERE price > 0 AND (${whereClauses.join(" OR ")})
      LIMIT ${LEXICAL_TOP_K}`,
   )
     .bind(...bindings)
@@ -838,21 +1210,14 @@ async function fetchProductsByLexicalSearch(env: Env, message: string): Promise<
   return (result.results ?? []).map((row) => rowToProductContext(row, 0));
 }
 
-function mergeProducts(primary: ProductContext[], secondary: ProductContext[]): ProductContext[] {
-  const productsById = new Map<string, ProductContext>();
+export function rowToProductContext(row: ProductRow, score: number): ProductContext {
+  const department = isDepartment(row.department) ? row.department : "other";
+  const specs = parseSpecsJson(row.specs_json);
+  const tempMinC = typeof row.temp_min_c === "number" ? row.temp_min_c : null;
+  const weatherProtection = row.weather_protection ?? null;
+  const isVerified = row.is_verified === 1;
+  const imageStatus = normalizeImageStatus(row.image_status, row.image);
 
-  for (const product of [...primary, ...secondary]) {
-    const existingProduct = productsById.get(product.id);
-
-    if (!existingProduct || product.vector_score > existingProduct.vector_score) {
-      productsById.set(product.id, product);
-    }
-  }
-
-  return [...productsById.values()];
-}
-
-function rowToProductContext(row: ProductRow, score: number): ProductContext {
   return {
     id: row.id,
     vector_id: row.vector_id || row.id,
@@ -865,14 +1230,40 @@ function rowToProductContext(row: ProductRow, score: number): ProductContext {
     image: row.image || "",
     ideal_for: parseJsonStringArray(row.ideal_for),
     avoid_for: parseJsonStringArray(row.avoid_for),
-    department: isDepartment(row.department) ? row.department : "other",
+    department,
     product_type: row.product_type || "other",
     subcategory: row.subcategory || "",
     gender: isGender(row.gender) ? row.gender : null,
     size_options: parseJsonStringArray(row.size_options),
     attributes: parseJsonRecord(row.attributes),
     vector_score: score,
+    image_status: imageStatus,
+    temp_min_c: tempMinC,
+    weather_protection: weatherProtection,
+    specs,
+    specs_source: row.specs_source ?? null,
+    is_verified: isVerified,
+    spec_badges: buildSpecBadges(department, {
+      specs,
+      tempMinC,
+      weatherProtection,
+      isVerified,
+    }),
+    rank_score: score,
   };
+}
+
+/** 图片状态归一化：脏数据/老数据不能让前端渲染出裂图。 */
+function normalizeImageStatus(
+  raw: string | null,
+  image: string | null,
+): "r2_verified" | "source_verified" | "missing" | "unknown" {
+  if (raw === "r2_verified" || raw === "source_verified" || raw === "missing" || raw === "unknown") {
+    return raw;
+  }
+
+  // 老数据没有 image_status：有图当未知（前端 onerror 再降级），无图直接判 missing。
+  return image && image.trim() ? "unknown" : "missing";
 }
 
 function productMatchesRequest(product: ProductContext, profile: RequestProfile, ignoreBudget = false): boolean {
@@ -1346,10 +1737,13 @@ function hashUtf8ToBase36(value: string): string {
 function buildRecommendationResponse(message: string, source: ProductContext): ChatResponse {
   const profile = detectRequestProfile(message);
   const category = inferDisplayCategory(source, profile.specificIntent, profile.productType);
+  const constraintsNote = describeSceneConstraints(parseSceneConstraints(message));
   return {
     chat_reply: buildDeterministicChatReply(source),
+    status: "recommend",
     recommended_product: {
       id: source.id,
+      sku_id: source.id,
       name: source.name,
       brand: source.brand || "精选品牌",
       category,
@@ -1357,8 +1751,12 @@ function buildRecommendationResponse(message: string, source: ProductContext): C
       product_type: source.product_type,
       gender: source.gender,
       attributes: source.attributes,
+      price: source.price,
       price_display: source.price_display,
       image: source.image,
+      image_status: source.image_status,
+      spec_badges: source.spec_badges,
+      is_verified: source.is_verified,
       url: source.url,
       why_buy: buildDeterministicWhyBuy(message, source),
       ideal_for: source.ideal_for,
@@ -1366,6 +1764,7 @@ function buildRecommendationResponse(message: string, source: ProductContext): C
       next_step_tip: buildDeterministicNextStep(source),
     },
     stage: "rag_recommendation",
+    constraints_note: constraintsNote || undefined,
   };
 }
 
@@ -1456,8 +1855,10 @@ export function buildNoMatchResponse(message?: string, nearestProduct?: ProductC
       : constraints
       ? `我查了下商品库，暂时没有找到符合${constraints}的商品。你可以换个品牌、型号或预算，我再帮你看看。`
       : "我查了下商品库，暂时没有找到符合这次需求的商品。你可以补充其他要求，我再帮你看看。",
+    status: "abstain",
     recommended_product: null,
     stage: "no_vector_match",
+    constraints_note: message ? describeSceneConstraints(parseSceneConstraints(message)) || undefined : undefined,
   };
 }
 
@@ -1535,6 +1936,12 @@ function formatPrice(price: number | null): string {
   }
 
   return `CNY ${price}`;
+}
+
+/** 截断到指定长度。注入 prompt 的长文案只会烧 token，不增加判断力。 */
+function truncate(text: string, limit: number): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  return normalized.length > limit ? `${normalized.slice(0, limit)}…` : normalized;
 }
 
 function jsonResponse(

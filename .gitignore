@@ -16,6 +16,12 @@ backend/**/*.pyc
 !.env.example
 !frontend/.env.example
 
+# Workers 本地密钥（wrangler secret 的 .dev.vars 形态，等同 .env，绝不可提交）
+.dev.vars
+.dev.vars.*
+worker/.dev.vars
+worker/.dev.vars.*
+
 # 本地工具 / 会话数据目录（属于项目数据，**只忽略、不删除**）
 .workbuddy/
 .claude/
@@ -25,3 +31,7 @@ frontend/.run/
 .vercel-local-page.png
 .vercel-product-card.png
 .vercel-deployed-product-card.png
+
+# 离线数据流水线的中间产物（可由脚本重跑生成，不入库）
+scripts/.cache/
+scripts/output/

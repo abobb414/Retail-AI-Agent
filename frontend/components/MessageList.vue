@@ -39,9 +39,12 @@
                 <span />
                 <span />
               </span>
+              <span v-if="message.stage" class="stage-label">{{ message.stage }}</span>
             </span>
           </div>
           <RecommendationCard v-if="message.recommendation" :recommendation="message.recommendation" />
+          <!-- 联网只用来补实时背景，这一行让用户知道筛选依据里到底含了什么外部信息 -->
+          <p v-if="message.ambientNote" class="ambient-note">{{ message.ambientNote }}</p>
         </div>
       </div>
     </TransitionGroup>
@@ -241,6 +244,44 @@ onMounted(scrollToBottom)
   display: inline-flex;
   gap: 0.3rem;
   min-height: 1.5rem;
+}
+
+/*
+ * 阶段提示（解析条件 → 检索库 → 核验货号）。
+ * 比正文弱一档：它是「在干什么」的旁白，不该抢走用户对答案的注意力。
+ */
+.stage-label {
+  animation: stage-fade 0.35s ease-out;
+  color: rgba(71, 85, 105, 0.75);
+  font-size: 0.82rem;
+  letter-spacing: 0.01em;
+}
+
+/*
+ * 实时背景注脚。刻意做得比正文更弱：它是「我参考了什么」的说明，
+ * 不是营销卖点，也不该让人以为商品数据来自外部。
+ */
+.ambient-note {
+  margin: 0.6rem 0 0;
+  color: rgba(71, 85, 105, 0.68);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.ambient-note::before {
+  content: "天气参考 · ";
+  color: rgba(100, 116, 139, 0.85);
+}
+
+@keyframes stage-fade {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .streaming-dots span {

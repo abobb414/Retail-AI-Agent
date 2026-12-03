@@ -371,8 +371,23 @@ function extractSize(text: string, department: Department | null, budget: number
   const value = standalone[1];
   if (budget !== null && Number(value) === budget) return null;
   if (/^\d+$/.test(value) && isBudgetAmount(text, value)) return null;
+  if (/^\d+$/.test(value) && isTemperatureNumber(text, standalone, value)) return null;
 
   return value.toUpperCase();
+}
+
+/**
+ * 「零下10度 防风外套」里的 10 是气温，不是尺码。
+ * 旧规则只挡了预算，没挡温度，于是这类查询会被当成「要 10 码的外套」，
+ * 库里没有 10 码 → 候选全灭 → 线上表现为「冬季场景永远找不到货」。
+ */
+function isTemperatureNumber(text: string, match: RegExpMatchArray, value: string) {
+  const start = (match.index ?? 0) + match[0].indexOf(value);
+  const after = text.slice(start + value.length, start + value.length + 4);
+  if (/^\s*(度|℃|°c|摄氏)/i.test(after)) return true;
+
+  const before = text.slice(Math.max(0, start - 6), start);
+  return /(零下|零上|负|摄氏|气温|温度|体感)\s*$/.test(before);
 }
 
 function isBudgetAmount(text: string, value: string) {

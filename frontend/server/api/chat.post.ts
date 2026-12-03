@@ -1,4 +1,5 @@
 import https from 'node:https'
+
 import {
   decideProductWithLlm,
   describeSearchSource,
@@ -6,6 +7,22 @@ import {
   toLlmRecommendation,
   type LlmProductLockedEvent,
 } from '../utils/llmBuyer'
+import {
+  fetchCandidates,
+  fetchProductsByIds,
+  type AmbientInput,
+  type CandidatesPayload,
+} from '../utils/catalogClient'
+import { selectFromCandidates } from '../utils/llmSelect'
+import { detectAmbientNeed, resolveAmbientContext, type AmbientContext } from '../utils/sceneContext'
+import { toRecommendation, verifySelection } from '../utils/verifyRecommendation'
+import {
+  cacheHitRate,
+  createMetrics,
+  createRequestId,
+  logPipelineMetrics,
+  type PipelineMetrics,
+} from '../utils/pipelineMetrics'
 
 interface IncomingMessage {
   role: 'assistant' | 'user'
@@ -19,6 +36,7 @@ interface ChatRequest {
 /** Worker 端返回的商品结构（对应 worker/index.ts 的 rag_recommendation 分支）。 */
 interface WorkerRecommendedProduct {
   id: string
+  sku_id?: string
   name: string
   brand: string
   category?: string
@@ -26,8 +44,12 @@ interface WorkerRecommendedProduct {
   product_type?: string
   gender?: string | null
   attributes?: Record<string, unknown>
+  price?: number
   price_display: string
   image: string
+  image_status?: string
+  spec_badges?: Array<{ key: string; label: string; value: string }>
+  is_verified?: boolean
   url: string
   why_buy: string
   ideal_for: string[]
@@ -37,6 +59,7 @@ interface WorkerRecommendedProduct {
 
 interface WorkerChatResponse {
   chat_reply: string
+  status?: 'recommend' | 'clarify' | 'abstain'
   recommended_product: WorkerRecommendedProduct | null
   stage?: 'clarify_slots' | 'rag_recommendation' | 'no_vector_match'
 }
@@ -44,21 +67,22 @@ interface WorkerChatResponse {
 /**
  * 两条链路，缺一不可。
  *
- *   llm      —— 首选：DeepSeek 官方直连，买手大模型 + deepseek_web_search 亲自定品
- *   catalog  —— 兜底：Cloudflare Worker + D1 + Vectorize 商品库 RAG
+ *   catalog —— **默认**：Worker 检索出 Top 8–12 候选 → 大模型只从中挑 sku_id
+ *              → 后端按 sku_id 从 D1 回填卡片。模型没有编造价格/图片/链接的机会。
+ *   legacy  —— 显式回退（CATALOG_PIPELINE=0）：旧「大模型自由定品 + 联网找图」。
+ *              只在需要对比新旧效果、或商品库整体不可用时使用。
  *
- * 🔴 关于 `catalog` 的存废（2026-09-29 的教训）：
- * 用户当时说的「api 只留 e-flowcode」指的是**买手大模型的供应商**只留一个
- * （原来还挂着 `LLM_FALLBACK_*` 备用大模型）。我把它过度理解成
- * 「整条兜底链路也一并摘掉」，顺手删了 Worker 商品库兜底 —— 那是错的。
- * 这两件事的性质完全不同：
- *   · 备用大模型 = 同一个出口换个型号，删掉只省延迟，不损可用性。
- *   · Worker 兜底 = 换一整套数据源（D1 真实库存 + 向量召回），不依赖任何大模型。
- *     它是「大模型整条链路崩了」时唯一还能出卡片的路径，属于可用性保险，不能删。
- * 2026-11 起中转站已整体移除（官方直连自带联网），上面的取舍不变：
- * 大模型失败（报错 / 超时 / JSON 不合法）→ 立刻降级商品库兜底。
+ * 为什么默认切到 catalog：
+ * 旧链路里「商品是什么」完全由模型说什么算数，后端只能事后核验链接和图片，
+ * 价格和型号没有任何硬依据。G7 的红线要求卡片字段一律按 sku_id 回填 D1，
+ * 这只有「先检索、后选择」才能做到。
+ *
+ * 商品库不可用（网络/部署故障）时仍然降级到 legacy —— 那是可用性保险，
+ * 与「模型幻觉」是两件不同的事，不能因为要防幻觉就把可用性丢掉。
  */
 type Engine = 'llm' | 'catalog'
+
+const LEGACY_PIPELINE = process.env.CATALOG_PIPELINE === '0'
 
 /** 客户端传什么都可能：丢掉结构不对的条目，别让一条脏数据把整个接口打成 500。 */
 function sanitizeMessages(raw: unknown): IncomingMessage[] {
@@ -128,10 +152,23 @@ function writeHeartbeat(event: H3Event) {
 }
 
 /**
- * 大模型没给正文时的占位话术。
+ * 阶段进度事件（G4）。
  *
- * 「先出的文字」是这一轮唯一的即时反馈，不能是空的 —— 那等于白改。
+ * 前端不需要知道「检索」「验钞机」这些实现细节，它只需要知道
+ * 「现在卡在哪一步、还要等多久」。所以 label 用用户能懂的话。
  */
+const STAGE_LABELS: Record<string, string> = {
+  intent: '正在理解你的需求',
+  ambient: '正在查当地天气',
+  retrieval: '正在从在售商品库检索',
+  select: '正在为你比对候选',
+  verify: '正在核验货号与价格',
+}
+
+function emitStage(event: H3Event, stage: string, extra: Record<string, unknown> = {}) {
+  writeEvent(event, 'stage', { stage, label: STAGE_LABELS[stage] ?? stage, ...extra })
+}
+
 function lockedFallbackText(locked: LlmProductLockedEvent) {
   if (locked.action === 'recommend' && locked.product) {
     const name = [locked.product.brand, locked.product.name].filter(Boolean).join(' ')
@@ -149,20 +186,8 @@ function toChatHistory(messages: IncomingMessage[]) {
     .filter((message) => message.content.length > 0)
 }
 
-// ────────────────────────────────────────────────────────────────
-// 兜底链路：Cloudflare Worker（D1 + Vectorize 商品库 RAG）
-// ────────────────────────────────────────────────────────────────
-
-/**
- * 把多轮对话压成一句给 Worker 的检索问题。
- *
- * 为什么不能直接丢最新一句：用户常说的是「有没有便宜点的」这类带指代的话，
- * 单看最后一句 Worker 无从检索。所以分两种情况：
- *   · 独立选品请求（「想要个 300 以内的显示器支架」）→ 只用最新一句，
- *     避免被上文里的旧预算/旧品类串味；
- *   · 其余（追问、补充、指代）→ 最近 4 轮拼起来，把上下文带上。
- */
-function buildWorkerMessage(messages: IncomingMessage[]) {
+/** 把多轮对话压成一句给 Worker 的检索问题（纯文本处理，几十微秒）。 */
+function buildRetrievalQuery(messages: IncomingMessage[]) {
   const userMessages = messages
     .filter((message) => message.role === 'user')
     .map((message) => message.content.trim())
@@ -172,10 +197,10 @@ function buildWorkerMessage(messages: IncomingMessage[]) {
     return ''
   }
 
-  const latestUserMessage = userMessages.at(-1) ?? ''
+  const latest = userMessages.at(-1) ?? ''
 
-  if (isStandaloneProductRequest(latestUserMessage)) {
-    return latestUserMessage
+  if (isStandaloneProductRequest(latest)) {
+    return latest
   }
 
   return userMessages.slice(-4).join('；')
@@ -208,18 +233,22 @@ function cleanCopyText(value: unknown) {
 }
 
 /**
- * Worker 商品 → 前端卡片结构。
+ * Worker 商品 → 前端卡片结构（legacy / 兜底链路用）。
  *
  * ⚠️ `source_url` 直接取 `product.url`，**任何情况下都不要清空它** ——
  * 卡片上的「查看官网」按钮就靠这个字段（用户 2026-09-29 明确要求保留）。
- * D1 里的 url 是入库时人工核过的真实商品页，比大模型现编的链接可信得多。
  */
-function toRecommendation(product: WorkerRecommendedProduct) {
+function toRecommendationFromWorker(product: WorkerRecommendedProduct) {
   return {
+    sku_id: product.sku_id || product.id,
     name: product.name,
     brand: product.brand,
     category: product.category || product.department || '商品',
     image: product.image,
+    image_status: (product.image_status as 'r2_verified' | 'source_verified' | 'missing' | 'unknown') ?? 'unknown',
+    spec_badges: product.spec_badges ?? [],
+    is_verified: product.is_verified ?? false,
+    price: product.price,
     price_range: product.price_display,
     budget_tier: '',
     consultant_summary: product.why_buy,
@@ -228,7 +257,7 @@ function toRecommendation(product: WorkerRecommendedProduct) {
     pairing_note: product.next_step_tip,
     style_tags: [],
     room_tags: [],
-    signature_specs: [`商品ID: ${product.id}`],
+    signature_specs: (product.spec_badges ?? []).map((badge) => `${badge.label}：${badge.value}`),
     matched_preferences: [],
     why_this: [product.why_buy],
     ideal_for: product.ideal_for,
@@ -344,7 +373,6 @@ function postWorkerChatWithResolvedIp(
 
     request.on('error', reject)
     // Worker 端要跑 embedding + 向量召回 + D1 查询，给它 90s 的宽裕上限。
-    // 注意这只是「上限」，正常一次是 1~3s。
     request.setTimeout(90_000, () => {
       request.destroy(new Error('Worker request timed out.'))
     })
@@ -352,6 +380,320 @@ function postWorkerChatWithResolvedIp(
     request.end()
   })
 }
+
+// ────────────────────────────────────────────────────────────────
+// 主链路：catalog_grounded（默认）
+// ────────────────────────────────────────────────────────────────
+
+/** 没有配置大模型时的确定性兜底：直接取排序后的第一名（候选本身已按相关性排好）。 */
+function pickTopCandidate(candidates: CandidatesPayload['candidates']) {
+  return candidates.find((candidate) => candidate.constraint_status === 'verified') ?? candidates[0]
+}
+
+function describeCandidate(candidate: CandidatesPayload['candidates'][number]) {
+  const badges = candidate.spec_badges.map((badge) => badge.value).filter(Boolean)
+  return `${candidate.brand} ${candidate.name}${badges.length ? `（${badges.slice(0, 3).join(' / ')}）` : ''}，${candidate.price_display}`
+}
+
+function clarifyCopy(hasDepartment: boolean) {
+  if (hasDepartment) {
+    return '你大概想控制在什么预算、主要用在什么场景？说一句我就能在这类商品里挑一款。'
+  }
+
+  return '你想买哪一类商品、主要用来做什么？比如「冬天通勤穿的羽绒服，预算 1500」。'
+}
+
+function abstainCopy(constraintsNote: string) {
+  if (constraintsNote) {
+    // ⚠️ 这里曾经写死「比如温度或预算」。用户问显示器时被建议「放宽温度」，很荒唐。
+    return `我按「${constraintsNote}」筛了一遍**本店在售**商品，没有能同时满足的款。可以放宽其中一条，或者换个区间，我再找一轮；如果你就是要这个组合，这类东西可能得去更专门的渠道找，我这边给不了本店货号。`
+  }
+
+  return '本店在售商品里暂时没有对得上的款。可以说得更具体一点，或者换个品牌、预算区间，我再找一轮。'
+}
+
+/**
+ * 没解析出「买什么」时的追问。
+ *
+ * 「下周去五台山穿什么」这类问句，天气查得到、部门也猜得到，
+ * 但用户并没有说要买外套还是内搭还是鞋。这时候把整库前 12 条端出去
+ * 就是最坏的结果 —— 背心、T恤、跑鞋全上，用户立刻不信任。
+ * 先问一句，比硬推准得多。
+ */
+function ambiguousIntentCopy(ambient: AmbientContext | null) {
+  // ⚠️ 「不过」是转折词，只有前面真有一句天气时才能用。
+  //    没有背景却照发，读起来是「不过你还没说想买哪一类」—— 像在纠正用户，很别扭。
+  // ⚠️ 举例必须是跨品类的：这里曾经写死「外套」「登山鞋」「保暖内搭」，
+  //    结果用户问保温杯时被建议去买外套。
+  const weather = ambient ? `${ambient.summary}。` : ''
+  const tail = ambient && ambient.tempMinC !== null ? '我按这个温度' : '我'
+  return `${weather}你想买哪一类商品？说个具体品类（比如「外套」「保温杯」「沙发」），${tail}在店里帮你挑。`
+}
+
+/**
+ * 实时背景阶段。
+ *
+ * 这是 Local-First 架构里唯一允许联网的地方，因此判定条件写得很紧：
+ * 没有明确「地点 + 时间/天气意图」就一次请求都不发。
+ * 查不到就静默跳过 —— 宁可少一个温度约束，也不能让整轮对话卡在一次搜索上。
+ */
+async function resolveAmbientStage(
+  event: H3Event,
+  config: ReturnType<typeof useRuntimeConfig>,
+  query: string,
+  metrics: PipelineMetrics,
+): Promise<AmbientContext | null> {
+  const need = detectAmbientNeed(query)
+  if (!need) {
+    return null
+  }
+
+  const startedAt = Date.now()
+  emitStage(event, 'ambient', {
+    location: need.location,
+    time_hint: need.timeHint ?? undefined,
+  })
+
+  const { context: ambient, reason } = await resolveAmbientContext(config, need)
+  metrics.ambient_ms = Date.now() - startedAt
+
+  if (!ambient) {
+    // 失败不阻塞对话，但原因要留痕：`failed:true` 背后可能是超时、400 或空回复，
+    // 三者修法完全不同，不记录就只能靠猜。
+    console.warn('[chat] 实时背景未取到 | need=%s | reason=%s', `${need.location}/${need.timeHint ?? '-'}`, reason ?? 'unknown')
+    emitStage(event, 'ambient', { done: true, failed: true, reason })
+    return null
+  }
+
+  emitStage(event, 'ambient', { done: true, summary: ambient.summary })
+  return ambient
+}
+
+/** 只把「筛选参数」传给 Worker，摘要仅用于展示。 */
+function toAmbientInput(ambient: AmbientContext): AmbientInput {
+  return {
+    temp_min_c: ambient.tempMinC,
+    wind_level: ambient.windLevel,
+    summary: ambient.summary,
+  }
+}
+
+async function runCatalogGrounded(
+  event: H3Event,
+  config: ReturnType<typeof useRuntimeConfig>,
+  messages: IncomingMessage[],
+  metrics: PipelineMetrics,
+): Promise<{ handled: boolean; reason?: string }> {
+  const latestUserText = getLatestUserText(messages)
+
+  // ── intent：把多轮压成检索句（条件解析本身在 Worker 里，计入 retrieval）──
+  const intentStartedAt = Date.now()
+  const query = buildRetrievalQuery(messages) || latestUserText
+  metrics.intent_ms = Date.now() - intentStartedAt
+
+  // ── ambient：全程唯一允许联网的一步 ───────────────────────
+  // 只有「地点 + 时间/天气意图」同时成立才发请求。它不产出任何商品，
+  // 只带回一个气温/风力数字，立刻交给本地库去筛。
+  const ambient = await resolveAmbientStage(event, config, query, metrics)
+
+  // ── retrieval ─────────────────────────────────────────────
+  emitStage(event, 'retrieval')
+
+  const retrieval = await fetchCandidates(config, query, 6000, ambient ? toAmbientInput(ambient) : null)
+  const payload = retrieval.payload
+
+  metrics.retrieval_ms = payload?.retrieval_ms ?? retrieval.latencyMs
+
+  if (!payload) {
+    return { handled: false, reason: retrieval.error ?? '商品库不可用' }
+  }
+
+  const candidates = payload.candidates
+  const validIds = payload.valid_ids ?? candidates.map((candidate) => candidate.sku_id)
+  metrics.candidate_count = candidates.length
+
+  emitStage(event, 'retrieval', { candidate_count: candidates.length, done: true })
+
+  // ── 候选为空：clarify 或 abstain（绝不凑数）───────────────
+  if (candidates.length === 0) {
+    const hasDepartment = Boolean(payload.profile?.department)
+    const status = hasDepartment ? 'abstain' : 'clarify'
+    const base = status === 'abstain' ? abstainCopy(payload.constraints.note) : clarifyCopy(false)
+    // 空手而归时，刚查到的天气是最有价值的信息：说明「不是没听懂，是店里真没有」
+    const text = status === 'abstain' && ambient ? `${ambient.summary}。${base}` : base
+
+    writeEvent(event, 'chunk', { text })
+    writeEvent(event, 'meta', {
+      mode: 'catalog',
+      engine: 'catalog' satisfies Engine,
+      pipeline: 'catalog_grounded',
+      status,
+      stage: status === 'abstain' ? 'no_vector_match' : 'clarify_slots',
+      candidate_count: 0,
+      constraints_note: payload.constraints.note || undefined,
+      ambient_note: ambient?.summary || undefined,
+    })
+    writeEvent(event, 'done', { source: 'catalog_empty' })
+
+    metrics.status = status
+    metrics.pipeline = status === 'abstain' ? 'abstain' : 'clarify'
+    return { handled: true }
+  }
+
+  // ── 意图不明：按「有没有场景」分流 ────────────────────────
+  // 线上把这条边界试了三轮，结论是它不该交给模型自由裁量：
+  //   · 有实时背景（「下周去五台山穿什么」）= 用户在描述场景，没说买什么。
+  //     这时唯一的有效信息就是「买哪一类」，必须问。模型却容易判成「店里没有冬装」→ abstain，
+  //     而 abstain 的语义是「店里有这个品类但没有合适的」，两回事。
+  //   · 没有背景（「500ml以上304不锈钢保温杯」）= 用户说清了要什么，只是词表没覆盖这个词。
+  //     这时该让模型拿到候选去判断：它可能直接推荐（Muji 的保温杯就在库里），
+  //     也可能因为店里确实没有而 abstain。一刀切追问会把这两类全废掉。
+  const intentKnown = Boolean(payload.profile?.department || payload.profile?.product_type)
+
+  if (!intentKnown && (ambient || !hasLlmProvider(config))) {
+    writeEvent(event, 'chunk', { text: ambiguousIntentCopy(ambient) })
+    writeEvent(event, 'meta', {
+      mode: 'catalog',
+      engine: 'catalog' satisfies Engine,
+      pipeline: 'catalog_grounded',
+      status: 'clarify',
+      stage: 'clarify_slots',
+      candidate_count: candidates.length,
+      constraints_note: payload.constraints.note || undefined,
+      ambient_note: ambient?.summary || undefined,
+    })
+    writeEvent(event, 'done', { source: 'clarify_intent' })
+
+    metrics.status = 'clarify'
+    metrics.pipeline = 'clarify'
+    return { handled: true }
+  }
+
+  // ── select：模型只允许挑 sku_id ───────────────────────────
+  emitStage(event, 'select', { candidate_count: candidates.length })
+
+  const llmResult = hasLlmProvider(config)
+    ? await selectFromCandidates(config, {
+        query: latestUserText,
+        history: toChatHistory(messages).slice(0, -1),
+        candidates,
+        constraintsNote: payload.constraints.note,
+        today: new Date().toISOString().slice(0, 10),
+      })
+    : null
+
+  if (llmResult) {
+    metrics.ttft_ms = llmResult.ttftMs
+    metrics.prompt_tokens = llmResult.usage.promptTokens
+    metrics.completion_tokens = llmResult.usage.completionTokens
+    metrics.prompt_cache_hit_tokens = llmResult.usage.cacheHitTokens
+    metrics.cache_hit_rate = cacheHitRate(llmResult.usage.cacheHitTokens, llmResult.usage.cacheMissTokens)
+  }
+
+  const outcome = llmResult?.outcome ?? {
+    status: 'recommend' as const,
+    skuId: pickTopCandidate(candidates)?.sku_id ?? null,
+    chatReply: `我建议先看这款：${describeCandidate(pickTopCandidate(candidates))}。`,
+    missing: '',
+    raw: '',
+  }
+
+  // ── clarify / abstain：不需要回读商品 ─────────────────────
+  if (outcome.status !== 'recommend') {
+    const text = outcome.chatReply || (outcome.status === 'clarify' ? clarifyCopy(true) : abstainCopy(payload.constraints.note))
+
+    writeEvent(event, 'chunk', { text })
+    writeEvent(event, 'meta', {
+      mode: llmResult ? 'llm' : 'catalog',
+      engine: 'catalog' satisfies Engine,
+      pipeline: 'catalog_grounded',
+      status: outcome.status,
+      stage: outcome.status === 'clarify' ? 'clarify_slots' : 'no_vector_match',
+      model: llmResult?.provider,
+      candidate_count: candidates.length,
+      constraints_note: payload.constraints.note || undefined,
+      ambient_note: ambient?.summary || undefined,
+    })
+    writeEvent(event, 'done', { source: 'catalog_select' })
+
+    metrics.status = outcome.status
+    metrics.pipeline = outcome.status === 'clarify' ? 'clarify' : 'abstain'
+    return { handled: true }
+  }
+
+  // ── verify：验钞机（G7）───────────────────────────────────
+  emitStage(event, 'verify')
+  const verifyStartedAt = Date.now()
+
+  const lookup = await fetchProductsByIds(config, [outcome.skuId ?? ''])
+  const verdict = verifySelection({
+    skuId: outcome.skuId,
+    validIds,
+    lookup: lookup.payload,
+    candidates,
+    budget: payload.profile?.budget ?? null,
+  })
+
+  metrics.verify_ms = Date.now() - verifyStartedAt
+
+  if (!verdict.ok) {
+    // 回读失败/货号不合法：宁可如实 abstain，也不拿候选快照糊一张卡。
+    console.warn(
+      '[chat] 验钞机拦截：%s sku=%s detail=%s',
+      verdict.reason,
+      outcome.skuId ?? '无',
+      verdict.detail ?? '',
+    )
+
+    const text = verdict.reason === 'budget_exceeded'
+      ? '我核了一下价格，这款超出你的预算，就不硬推了。要不要我把预算放宽一点再找？'
+      : '这次核验货号没通过，我不敢直接给你卡片。要不要我换一个条件再找一轮？'
+
+    writeEvent(event, 'chunk', { text })
+    writeEvent(event, 'meta', {
+      mode: 'llm',
+      engine: 'catalog' satisfies Engine,
+      pipeline: 'catalog_grounded',
+      status: 'abstain',
+      stage: 'no_vector_match',
+      model: llmResult?.provider,
+      candidate_count: candidates.length,
+      rejected: { reason: verdict.reason, sku_id: outcome.skuId },
+    })
+    writeEvent(event, 'done', { source: 'catalog_verify_rejected' })
+
+    metrics.status = 'abstain'
+    metrics.pipeline = 'abstain'
+    return { handled: true }
+  }
+
+  const recommendation = toRecommendation(verdict.product, verdict.candidate, outcome.chatReply)
+
+  writeEvent(event, 'chunk', { text: outcome.chatReply })
+  writeEvent(event, 'product', { product: recommendation })
+  writeEvent(event, 'meta', {
+    mode: llmResult ? 'llm' : 'catalog',
+    engine: 'catalog' satisfies Engine,
+    pipeline: 'catalog_grounded',
+    status: 'recommend',
+    stage: 'rag_recommendation',
+    model: llmResult?.provider,
+    candidate_count: candidates.length,
+    constraints_note: payload.constraints.note || undefined,
+    ambient_note: ambient?.summary || undefined,
+    verified: true,
+    sku_id: verdict.product.sku_id,
+  })
+  writeEvent(event, 'done', { source: 'catalog_grounded' })
+
+  metrics.status = 'recommend'
+  metrics.pipeline = 'catalog_grounded'
+  return { handled: true }
+}
+
+// ────────────────────────────────────────────────────────────────
+// legacy 链路：大模型自由定品（CATALOG_PIPELINE=0 时启用）
+// ────────────────────────────────────────────────────────────────
 
 /** 首选链路：大模型亲自定品。命中则事件已写完，返回 true。 */
 async function runLlmPrimary(
@@ -370,14 +712,6 @@ async function runLlmPrimary(
 
   try {
     const outcome = await decideProductWithLlm(config, history, {
-      /**
-       * ── 先出文字，卡片后补（2026-10-02 的改造）──────────────────
-       *
-       * 定品一完成就回调，此刻图片还没找。后面还有来源核验 + 四级取图 +
-       * 视觉质检，实测还要 10~40s；原来这段时间 SSE 一个字节都不发，
-       * 用户看到的是「没反应」，连接还极容易被中间设备掐断。
-       * 现在把结论先发出去：用户十几秒内就有话可读，卡片等图齐了再补。
-       */
       onProductLocked: (locked) => {
         announced = true
 
@@ -399,15 +733,12 @@ async function runLlmPrimary(
     if (outcome.action === 'recommend' && outcome.locked_product) {
       const recommendation = toLlmRecommendation(outcome.locked_product)
 
-      // 兜底路径（结论没提前发过）才需要在这里补文字。
       if (!announced) {
         writeEvent(event, 'chunk', {
           text: outcome.chat_reply || `我建议先看这款：${recommendation.brand} ${recommendation.name}。`,
         })
       }
 
-      // ── 卡片后补 ──────────────────────────────────────────────
-      // 到这一步卡片才带得动图片与来源链接，所以在这里才发 product。
       writeEvent(event, 'product', { product: recommendation })
       writeEvent(event, 'meta', {
         mode: 'llm',
@@ -427,7 +758,6 @@ async function runLlmPrimary(
       return { handled: true }
     }
 
-    // 追问：文字与 meta 已经提前发过时，这里只补一个收尾事件。
     if (!announced) {
       writeEvent(event, 'chunk', {
         text: outcome.chat_reply || '再多说一句你的使用场景，我好给你定一款。',
@@ -448,21 +778,12 @@ async function runLlmPrimary(
     return { handled: true }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    // 不在这里报错 —— 把原因带回给调用方，由它决定降级还是失败。
     console.warn('[chat] 买手大模型定品失败：', reason)
     return { handled: false, reason }
   }
 }
 
-/**
- * 兜底链路：商品库 RAG（Cloudflare Worker + D1 + Vectorize）。命中则事件已写完，返回 true。
- *
- * 只在首选失败时才会被调用，所以正常路径上它**不产生任何延迟**。
- * 它不依赖任何大模型，因此「中转站整个挂了」时它照样能出卡片 —— 这正是它存在的意义。
- *
- * ⚠️ 它给出的商品是**库存里的真实商品**，不一定精准命中用户这次的需求；
- * 所以 meta 里继续保留 `engine: 'catalog'`，供内部状态与故障排查使用。
- */
+/** 兜底链路：商品库 RAG 的确定性回答（不依赖任何大模型）。 */
 async function runCatalogFallback(
   event: H3Event,
   config: ReturnType<typeof useRuntimeConfig>,
@@ -476,7 +797,7 @@ async function runCatalogFallback(
   }
 
   const latestUserText = getLatestUserText(messages)
-  const workerMessage = buildWorkerMessage(messages) || latestUserText
+  const workerMessage = buildRetrievalQuery(messages) || latestUserText
 
   try {
     const workerResponse = await postWorkerChat(
@@ -491,17 +812,16 @@ async function runCatalogFallback(
 
     if (workerResponse.recommended_product) {
       writeEvent(event, 'product', {
-        product: toRecommendation(workerResponse.recommended_product),
+        product: toRecommendationFromWorker(workerResponse.recommended_product),
       })
     }
 
     writeEvent(event, 'meta', {
       mode: 'cloudflare_worker',
       engine: 'catalog' satisfies Engine,
+      status: workerResponse.status,
       stage: workerResponse.stage
         ?? (workerResponse.recommended_product ? 'rag_recommendation' : 'no_vector_match'),
-      // 保留失败原因，供内部诊断；前端不把服务来源或错误细节暴露给用户。
-      // 注意别再加「大模型定品失败：」前缀 —— upstream 的 reason 里已经有了，会重复。
       fallback_reason: fallbackReason,
     })
     writeEvent(event, 'done', { source: 'catalog_fallback' })
@@ -520,6 +840,9 @@ export default defineEventHandler(async (event) => {
   const messages = sanitizeMessages(body?.messages)
   const latestUserText = getLatestUserText(messages)
 
+  const metrics = createMetrics(createRequestId())
+  const requestStartedAt = Date.now()
+
   event.node.res.setHeader('Cache-Control', 'no-cache')
   event.node.res.setHeader('Connection', 'keep-alive')
   event.node.res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
@@ -530,85 +853,115 @@ export default defineEventHandler(async (event) => {
     writeEvent(event, 'chunk', { text: '你可以告诉我想找的品类、预算或使用场景，我再帮你挑一款。' })
     writeEvent(event, 'done', { source: 'empty_input' })
     event.node.res.end()
+
+    metrics.status = 'clarify'
+    metrics.pipeline = 'clarify'
+    metrics.total_ms = Date.now() - requestStartedAt
+    logPipelineMetrics(metrics)
     return
   }
 
-  /** 心跳定时器。放在 try 外面是为了在 finally 里一定能清掉（serverless 里漏掉会一直吊着实例）。 */
+  /** 心跳定时器。放在 try 外面是为了在 finally 里一定能清掉。 */
   let heartbeat: ReturnType<typeof setInterval> | undefined
 
   try {
-    // 定品要花十几到几十秒，全程只有心跳在动 —— 见 SSE_HEARTBEAT_MS 的说明。
     heartbeat = setInterval(() => writeHeartbeat(event), SSE_HEARTBEAT_MS)
 
-    // ── 首选：大模型亲自定品 ──────────────────────────────────
-    // 推理/大模型一次定品要几秒到几十秒，先给前端一个等待态，别让用户干等。
-    if (hasLlmProvider(config)) {
-      writeEvent(event, 'meta', {
-        mode: 'llm',
-        engine: 'llm' satisfies Engine,
-        stage: 'thinking',
-        pending: true,
-      })
-    }
-
-    const primary = await runLlmPrimary(event, config, messages)
-
-    if (primary.handled) {
-      return
-    }
-
-    // ── 首选失败 → 降级商品库兜底（Worker + D1 + Vectorize）────────
-    // 这就是用户说的「防止大模型崩溃的后路」：整条大模型链路挂了，
-    // 至少还能从真实在售商品库里捞一款出来把卡片填上。
-    console.warn('[chat] 买手大模型定品失败，降级商品库兜底：', primary.reason)
-
-    // 告诉前端「已经换路了」：前面的 thinking 还在转，换句话别让用户以为卡死。
-    // 只有真的配了兜底才说 —— 否则就是给用户一个兑现不了的承诺。
-    if (String(config.workerChatUrl || '')) {
-      writeEvent(event, 'meta', {
-        mode: 'llm',
-        engine: 'llm' satisfies Engine,
-        stage: 'thinking',
-        pending: true,
-        hint: '大模型这会儿不稳，正在从在售商品库里找…',
-      })
-    }
-
-    const fallback = await runCatalogFallback(
-      event,
-      config,
-      messages,
-      primary.reason ?? '原因未知',
-    )
-
-    if (fallback.handled) {
-      return
-    }
-
-    // ── 两条都走不通，如实报错 ────────────────────────────────────
-    // 这里只可能发生在大模型与商品库**同时**不可用（或兜底压根没配）。
-    // 报错要给出两条链路的各自原因，否则用户只能看到一句没用的「失败了」。
-    //
-    // ⚠️ 状态码只在**响应头还没发出去**时才改得动。SSE 的头是在第一次 `res.write()`
-    //    时 flush 的：配了 LLM 时前面的 thinking `meta` 早已写出，此刻再赋 statusCode
-    //    是个空动作 —— 旧代码就埋在这里，行为随配置漂移（配了 LLM 恒 200、没配才 503），
-    //    这种「看起来设了其实没设」比干脆不设更难排查。所以先问 headersSent，
-    //    只在真能生效时设。错误语义始终由 `error` 事件承载，前端也只读事件。
-    console.error(
-      '[chat] 两条链路都不可用 | primary=%s | fallback=%s',
-      primary.reason ?? '原因未知',
-      fallback.reason ?? '原因未知',
-    )
-    if (!event.node.res.headersSent) {
-      event.node.res.statusCode = 503
-    }
-    writeEvent(event, 'error', {
-      message: hasLlmProvider(config)
-        ? `定品失败：大模型（${primary.reason ?? '原因未知'}）、商品库兜底（${fallback.reason ?? '原因未知'}）都没取到，稍后再试一次。`
-        : '尚未配置买手大模型（DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL / DEEPSEEK_MODEL），无法定品。',
+    // 先把等待态发出去：检索 + 模型 + 验钞机叠起来也要好几秒。
+    emitStage(event, 'intent')
+    writeEvent(event, 'meta', {
+      mode: 'llm',
+      engine: 'llm' satisfies Engine,
+      stage: 'thinking',
+      pending: true,
     })
+
+    if (LEGACY_PIPELINE) {
+      metrics.pipeline = 'legacy_llm'
+
+      const primary = await runLlmPrimary(event, config, messages)
+
+      if (primary.handled) {
+        metrics.status = 'recommend'
+        return
+      }
+
+      console.warn('[chat] 买手大模型定品失败，降级商品库兜底：', primary.reason)
+
+      if (String(config.workerChatUrl || '')) {
+        writeEvent(event, 'meta', {
+          mode: 'llm',
+          engine: 'llm' satisfies Engine,
+          stage: 'thinking',
+          pending: true,
+          hint: '大模型这会儿不稳，正在从在售商品库里找…',
+        })
+      }
+
+      const fallback = await runCatalogFallback(event, config, messages, primary.reason ?? '原因未知')
+
+      if (fallback.handled) {
+        metrics.status = 'recommend'
+        return
+      }
+
+      metrics.status = 'error'
+      metrics.error = `legacy: ${primary.reason ?? '未知'} / fallback: ${fallback.reason ?? '未知'}`
+
+      console.error(
+        '[chat] 两条链路都不可用 | primary=%s | fallback=%s',
+        primary.reason ?? '原因未知',
+        fallback.reason ?? '原因未知',
+      )
+      if (!event.node.res.headersSent) {
+        event.node.res.statusCode = 503
+      }
+      writeEvent(event, 'error', {
+        message: hasLlmProvider(config)
+          ? `定品失败：大模型（${primary.reason ?? '原因未知'}）、商品库兜底（${fallback.reason ?? '原因未知'}）都没取到，稍后再试一次。`
+          : '尚未配置买手大模型（DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL / DEEPSEEK_MODEL），无法定品。',
+      })
+      return
+    }
+
+    // ── 默认：catalog_grounded ───────────────────────────────
+    const catalog = await runCatalogGrounded(event, config, messages, metrics)
+
+    if (catalog.handled) {
+      return
+    }
+
+    // 商品库不可用：**不再**自动降级到「联网自由定品」。
+    //
+    // 那条老链路会自己挑商品、联网找图、编一条带图带价的卡片出来。在
+    // Local-First 里这是最坏的失败模式：用户以为看到的是本店的货号和价格，
+    // 实际上图和价都不是本店的，验钞机也根本无从校验。
+    // 拿不到本地事实就如实说拿不到 —— 这比给一张假卡诚实得多。
+    console.warn('[chat] 商品库不可用，如实告知而非编造：', catalog.reason)
+
+    const unavailableText =
+      '本店商品库这会儿连不上，我核对不了真实货号、价格和图片，所以不给你编一张卡。' +
+      '稍等几分钟再问我一次；或者先把预算和用途说清楚，等库恢复了直接给你锁款。'
+
+    writeEvent(event, 'chunk', { text: unavailableText })
+    writeEvent(event, 'meta', {
+      mode: 'catalog',
+      engine: 'catalog' satisfies Engine,
+      pipeline: 'catalog_grounded',
+      status: 'abstain',
+      stage: 'catalog_unavailable',
+      hint: '商品库不可用',
+    })
+    writeEvent(event, 'done', { source: 'catalog_unavailable' })
+
+    metrics.status = 'abstain'
+    metrics.pipeline = 'abstain'
+    metrics.error = `catalog: ${catalog.reason ?? '未知'}`
+    return
   } catch (error) {
-    // 同上：头已发出就改不动状态码了，错误靠 `error` 事件 + 日志送出。
+    metrics.status = 'error'
+    metrics.error = error instanceof Error ? error.message : String(error)
+
     console.error('[chat] 未捕获异常：', error)
     if (!event.node.res.headersSent) {
       event.node.res.statusCode = 502
@@ -620,6 +973,10 @@ export default defineEventHandler(async (event) => {
     if (heartbeat) {
       clearInterval(heartbeat)
     }
+
+    metrics.total_ms = Date.now() - requestStartedAt
+    logPipelineMetrics(metrics)
+
     event.node.res.end()
   }
 })

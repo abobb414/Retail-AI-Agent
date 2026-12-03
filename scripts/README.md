@@ -105,3 +105,58 @@ node scripts/system-test.mjs http://127.0.0.1:3101 --fallback
 
 > 顺带一提：可用性现在是两层「大模型（DeepSeek 官方）→ Worker 商品库（换数据源）」。
 > 两层都不可用才返回 503，错误文案里会把两条路各自的原因都列出来。
+
+---
+
+# 商品库数据流水线（图片 R2 化 + 分品类参数）
+
+五个脚本按顺序跑，前一个的产物是后一个的输入。全部支持 `--dry-run`，默认不碰线上。
+
+```bash
+# 0) 迁移语法闸门（node:sqlite，零依赖）——改过 worker/migrations 就跑一次
+node scripts/validate-migrations.mjs
+
+# 1) 图片体检 / 官页补图 / WebP 压缩 / 上传 R2  →  productMediaAudit.json
+node scripts/audit-and-migrate-images.mjs --audit-only --limit=50   # 先看真实可用率
+node scripts/audit-and-migrate-images.mjs --concurrency=8           # 全量（无 R2 凭证则只体检）
+
+# 2) 分品类参数正则抽取 + 值域拦截          →  productSpecsEnriched.json
+node scripts/extract-product-specs.mjs --dry-run
+node scripts/extract-product-specs.mjs
+node scripts/extract-product-specs.mjs --with-llm --llm-limit=40    # 可选：官页补抽（需 DEEPSEEK_API_KEY）
+
+# 3) 两份产物合并成 SQL（一条 UPDATE/商品）  →  scripts/output/sync-media-and-specs-*.sql
+node scripts/sync-media-and-specs-to-d1.mjs --dry-run
+node scripts/sync-media-and-specs-to-d1.mjs --execute               # 需要 wrangler 登录态
+```
+
+关键约束：
+
+- **只写已有行**：同步脚本只发 `UPDATE ... WHERE id = ?`，不会插入新商品；也**永远不会写 price**（生成前有自检，发现 price 赋值直接中止）。
+- **越界即丢弃**：参数的唯一写入口是 `worker/specSchemas.ts` 的 `validateSpecValue`，越界/枚举外一律 `null`，不做「修正」。
+- **无 R2 凭证不报错**：体检通过但未上传的图记 `r2_pending`，`image` 保持原地址；同步脚本遇到 `r2_pending` 什么都不写。
+- **`--resume`**：检查点落在 `scripts/.cache/media-audit.state.json`（原子写），中断后从断点续跑。
+
+## 测试
+
+```bash
+node --test scripts/test-spec-extraction.mjs   # 参数抽取 13 例
+node --test scripts/test-spec-badges.mjs       # 徽章/降级 8 例
+node --test scripts/test-worker-retrieval.mjs  # 检索层 7 例（假 D1 / 假 Vectorize）
+node --test scripts/test-chat-contract.mjs     # 对话契约 15 例（零信任/验钞机/三态）
+node --test scripts/test-request-profile.mjs   # 画像 × 约束 5 例（温度≠尺码、三态判定）
+node --test scripts/test-scene-context.mjs     # 实时背景 10 例（何时联网、解析容错）
+
+node scripts/eval-golden.mjs --dry-run         # 校验 30 题题库结构
+node scripts/eval-golden.mjs --url=http://127.0.0.1:3000   # 跑真实评测（L1）
+node scripts/eval-golden.mjs --judge --url=...             # 追加 L2 二元裁判
+```
+
+## Local-First 边界（改动前先读）
+
+商品事实只能来自本地库（D1 + Vectorize + R2）。联网只有两个合法用途：
+
+1. **补实时背景** —— `frontend/server/utils/sceneContext.ts`。只在「地点 + 时间/天气意图」同时成立时才发请求，只取气温/风力，回来交给本地库筛。
+2. **本地无货时的一句站外方向** —— 纯文案，不产出卡片。
+
+**不要**再让模型联网定品、联网找图、或把外部商品当成本店商品展示。商品库不可用时如实告知，不降级到「自由定品」。

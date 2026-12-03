@@ -21,6 +21,15 @@
       "index_name": "retail-ai-agent-products-bge-m3"
     }
   ],
+  // 商品图零成本图床：2746 张 webp 合计 < 300MB，落在 R2 10GB 免费额度内，
+  // 且 R2 出站流量免费。Worker 侧只在需要回源/清理时用这个绑定；
+  // 前端拿到的始终是 R2 公开域名下的静态地址。
+  "r2_buckets": [
+    {
+      "binding": "PRODUCT_IMAGES",
+      "bucket_name": "retail-product-images"
+    }
+  ],
   "ai": {
     "binding": "AI"
   }

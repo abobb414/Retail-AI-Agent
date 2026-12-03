@@ -2,14 +2,16 @@
   <div class="recommend-card overflow-hidden rounded-[24px] border border-white/50 shadow-[0_18px_46px_rgba(87,94,119,0.18)]">
     <!--
       封面三种版式，按「有没有图 / 图是什么」分：
-      1. photo：真实商品图，铺满 + 裁切 + 底部压深色渐变，白字标题压在图上；
-      2. logo ：品牌官方标兜底。**不能铺满裁切** —— 方形标被 object-cover 裁掉两边很难看，
-               也不能在浅色底上压白字。改成居中 contain + 下方深色文字；
-      3. none ：连标都没有，退回纯文字块。
+      1. photo ：真实商品图，铺满 + 裁切 + 底部压深色渐变，白字标题压在图上；
+      2. logo  ：品牌官方标兜底。**不能铺满裁切** —— 方形标被 object-cover 裁掉两边很难看，
+                也不能在浅色底上压白字。改成居中 contain + 下方深色文字；
+      3. spec  ：后端标了 image_status=missing、或图加载失败、或压根没图时，
+                走「品牌规格卡」：字标 + 品牌 + 品类 + 价格 + 最多 3 个已核实参数。
+                这一档的目标是**零裂图**，而不是「找张图凑合」。
     -->
     <div
       class="recommend-cover relative overflow-hidden"
-      :class="[photoMode ? 'h-56 sm:h-64' : 'h-40', logoMode ? 'recommend-cover--logo' : '']"
+      :class="[photoMode ? 'h-56 sm:h-64' : 'h-44', logoMode ? 'recommend-cover--logo' : '', specMode ? 'recommend-cover--spec' : '']"
     >
       <img
         v-if="photoMode"
@@ -31,10 +33,28 @@
         <h3 class="line-clamp-2 text-center ui-title font-semibold text-slate-700">{{ recommendation.name }}</h3>
         <p class="ui-meta font-medium text-slate-500">{{ recommendation.price_range }}</p>
       </div>
-      <div v-else class="flex h-full w-full flex-col justify-end bg-[linear-gradient(135deg,#dceee8,#e7f0f7)] p-6">
-        <p class="ui-label uppercase tracking-[0.22em] text-slate-500">暂无可用商品图</p>
-        <p class="mt-2 max-w-md ui-title font-semibold text-slate-700">{{ recommendation.name }}</p>
-        <p class="mt-1 ui-meta font-medium text-slate-500">{{ recommendation.price_range }}</p>
+      <!-- 品牌规格卡：没有可用商品图时唯一正确的降级，绝不显示裂图 -->
+      <div v-else class="flex h-full w-full flex-col justify-between px-6 py-5">
+        <div class="flex items-center gap-3">
+          <span class="brand-monogram">{{ brandMonogram(recommendation.brand) }}</span>
+          <div class="min-w-0">
+            <p class="ui-label uppercase tracking-[0.22em] text-slate-400">品牌规格卡</p>
+            <p class="truncate text-sm font-medium text-slate-600">{{ recommendation.brand }}</p>
+          </div>
+          <span
+            v-if="recommendation.is_verified"
+            class="ml-auto shrink-0 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700"
+          >参数已核实</span>
+        </div>
+        <div class="min-w-0">
+          <h3 class="line-clamp-2 ui-title font-semibold text-slate-800">{{ recommendation.name }}</h3>
+          <p class="mt-1 ui-meta font-medium text-slate-500">
+            {{ recommendation.category }} · {{ recommendation.price_range }}
+          </p>
+          <div v-if="badges.length" class="mt-3 flex flex-wrap gap-1.5">
+            <span v-for="badge in badges" :key="badge.key" class="spec-badge">{{ badge.value }}</span>
+          </div>
+        </div>
       </div>
       <div v-if="photoMode" class="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-900/30 to-transparent" />
       <div class="absolute left-5 top-5 flex flex-wrap gap-2">
@@ -53,6 +73,14 @@
             <span>·</span>
             <span>{{ recommendation.budget_tier }}</span>
           </template>
+        </div>
+        <!-- 参数徽章压在图上：最多 3 个，取自后端已核实参数 -->
+        <div v-if="badges.length" class="mt-2 flex flex-wrap gap-1.5">
+          <span
+            v-for="badge in badges"
+            :key="badge.key"
+            class="rounded-full bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white/90 backdrop-blur"
+          >{{ badge.value }}</span>
         </div>
       </div>
     </div>
@@ -106,6 +134,7 @@
 
 <script setup lang="ts">
 import type { Recommendation } from '~/types/recommendation'
+import { brandMonogram, normalizeBadges, resolveImageMode } from '~/utils/specBadges'
 
 const props = defineProps<{
   recommendation: Recommendation
@@ -114,8 +143,14 @@ const props = defineProps<{
 const imageFailed = ref(false)
 const useProxyFallback = ref(false)
 
-/** 后端标了 `image_kind: 'logo'` 就说明这张是品牌标兜底，不是商品图。 */
-const isLogo = computed(() => props.recommendation.image_kind === 'logo')
+/**
+ * 后端明确说「这款没有合格官图」时，**不再尝试加载**。
+ * 已经知道是坏链还去请求，只会在控制台刷一串 404，并且用户会先看到一瞬裂图。
+ */
+const declaredMissing = computed(() => props.recommendation.image_status === 'missing')
+
+/** 已核实参数徽章（最多 3 个，后端排序，前端只清洗）。 */
+const badges = computed(() => normalizeBadges(props.recommendation.spec_badges))
 
 function getProxyImage(image: string) {
   return `/api/image?url=${encodeURIComponent(image)}`
@@ -123,7 +158,7 @@ function getProxyImage(image: string) {
 
 const displayImage = computed(() => {
   const image = props.recommendation.image
-  if (!image) {
+  if (!image || declaredMissing.value) {
     return ''
   }
 
@@ -138,11 +173,20 @@ const displayImage = computed(() => {
   return getProxyImage(image)
 })
 
-const hasImage = computed(() => Boolean(displayImage.value) && !imageFailed.value)
+/** 版式判定集中在纯函数里，便于单测与三端一致。 */
+const imageMode = computed(() => resolveImageMode({
+  image: props.recommendation.image,
+  imageStatus: props.recommendation.image_status,
+  imageKind: props.recommendation.image_kind,
+  displaySrc: displayImage.value,
+  failed: imageFailed.value,
+}))
 /** 版式一：真实商品图（铺满裁切）。 */
-const photoMode = computed(() => hasImage.value && !isLogo.value)
+const photoMode = computed(() => imageMode.value === 'photo')
 /** 版式二：品牌标兜底（居中等比）。 */
-const logoMode = computed(() => hasImage.value && isLogo.value)
+const logoMode = computed(() => imageMode.value === 'logo')
+/** 版式三：品牌规格卡（零裂图）。 */
+const specMode = computed(() => imageMode.value === 'spec')
 
 function handleImageError() {
   if (props.recommendation.image?.startsWith('https://') && !useProxyFallback.value) {
@@ -175,6 +219,41 @@ watch(() => props.recommendation.image, () => {
  */
 .recommend-cover--logo {
   background: linear-gradient(135deg, #f7faf9, #eef3f6);
+}
+
+/*
+ * 规格卡底色：极浅的中性渐变 + 一道细边框。
+ * 目标观感是「参数铭牌」而不是「图加载失败的占位」——
+ * 用户看到的应该是一张设计过的卡片，而不是一个缺图提示。
+ */
+.recommend-cover--spec {
+  background: linear-gradient(135deg, #fbfcfe 0%, #eef3f8 55%, #e9f1ee 100%);
+  border-bottom: 1px solid rgba(226, 232, 240, 0.7);
+}
+
+.brand-monogram {
+  align-items: center;
+  background: linear-gradient(150deg, #ffffff, #e7eef6);
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  border-radius: 14px;
+  color: #334155;
+  display: inline-flex;
+  font-size: 1.05rem;
+  font-weight: 600;
+  height: 2.6rem;
+  justify-content: center;
+  letter-spacing: 0.02em;
+  width: 2.6rem;
+}
+
+.spec-badge {
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(203, 213, 225, 0.75);
+  border-radius: 9999px;
+  color: #475569;
+  font-size: 0.72rem;
+  font-weight: 500;
+  padding: 0.18rem 0.6rem;
 }
 
 .summary-box {
