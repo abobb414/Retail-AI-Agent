@@ -41,7 +41,7 @@
           <div class="mx-auto w-full max-w-4xl">
             <div v-if="messages.length === 1" class="mb-3 space-y-2.5">
               <!-- 垂类样板间切换 + 在售范围提示 -->
-              <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="showcase-bar flex flex-wrap items-center justify-between gap-2">
                 <div class="inline-flex flex-wrap items-center gap-1.5" role="tablist" aria-label="导购专场切换">
                   <button
                     v-for="item in showcases"
@@ -51,7 +51,7 @@
                     :aria-selected="activeShowcaseId === item.id"
                     class="showcase-tab ui-label rounded-full px-3 py-1 font-medium transition disabled:cursor-not-allowed disabled:opacity-50"
                     :class="activeShowcaseId === item.id
-                      ? 'bg-slate-800/90 text-white shadow-[0_6px_16px_rgba(30,41,59,0.16)]'
+                      ? 'showcase-tab-active'
                       : 'border border-white/75 bg-white/55 text-slate-500 hover:bg-white/80 hover:text-slate-700'"
                     :disabled="isStreaming"
                     @click="selectShowcase(item.id)"
@@ -249,6 +249,18 @@ onMounted(() => {
   font-weight: 500;
   letter-spacing: 0.04em;
   margin-top: 4px;
+}
+
+.showcase-bar {
+  /* 与下方 quick-prompt（1px border + px-3.5）内部的标签气泡左边缘严格对齐 */
+  padding-left: calc(0.875rem + 1px);
+}
+
+.showcase-tab-active {
+  background: linear-gradient(180deg, rgba(238, 250, 243, 0.96), rgba(226, 245, 235, 0.9));
+  border: 1px solid rgba(196, 228, 212, 0.95);
+  box-shadow: 0 6px 16px rgba(140, 156, 176, 0.09);
+  color: #2f5e4b;
 }
 
 .quick-prompt {
