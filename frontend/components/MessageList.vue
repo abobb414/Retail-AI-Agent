@@ -355,9 +355,16 @@ onMounted(scrollToBottom)
  */
 .ambient-note {
   margin: 0.6rem 0 0;
+  /* 与气泡内正文（1px border + px-4）左边缘严格对齐 */
+  padding-left: calc(1rem + 1px);
   color: rgba(71, 85, 105, 0.68);
   font-size: 0.78rem;
   line-height: 1.5;
+}
+
+.message-stack.has-recommendation .ambient-note {
+  /* 有推荐卡片时，与卡片内「查看官网」及「换一款看看」左边缘对齐 */
+  padding-left: calc(1.25rem + 1px);
 }
 
 .ambient-note::before {
