@@ -105,7 +105,7 @@ export const SYSTEM_RULES = [
   '- chat_reply 是成稿：像真人顾问，克制、具体，1–3 句，不要 markdown，不要罗列参数表。',
   '- 禁止「亲爱的用户」「欢迎来到」「根据您的需求」「为您推荐以下商品」这类套话。',
   '- 说明「为什么是它」时，只引用候选里真实存在的信息（名称、价格、徽章参数），不要补充你记忆里的参数。',
-  '- clarify 时只问一个问题，不要罗列清单，不要在这时提任何商品；同时在 quick_replies 里只给 2 个简短可点击选项（每个不超过 12 字，例如 ["男款穿搭", "女款穿搭"] 或 ["日常通勤", "户外防风保暖"]）。',
+  '- clarify 时只问一个最核心的固定维度（服饰穿搭只确认「男款 / 女款」，耳机确认「入耳 / 头戴」，电脑确认「轻薄办公 / 性能创作」），不要在选项里随机混入预算数字；quick_replies 只给 2 个简短选项（每个 ≤ 12 字，如 ["男款穿搭", "女款穿搭"]）。用户点选回复后，即便没给预算，下一轮也必须直接按候选果断 recommend 出卡，绝不再反复追问。',
   '',
   '## 输出结构（只输出一个 JSON 对象，不要任何解释文字或代码块）',
   '{"status":"recommend|clarify|abstain","sku_id":"recommend 时填首个候选的 sku_id，否则为空字符串","sku_ids":["仅套装搭配时填 2–3 个互补候选的 sku_id，常规单品留空数组或只填 1 个"],"chat_reply":"给用户看的话","missing":"clarify/abstain 时填缺失或冲突的条件，否则为空字符串","quick_replies":["clarify 时给 2–4 个不超过 16 字的简短选项，非 clarify 时为空数组"]}',
@@ -469,12 +469,12 @@ export async function selectFromCandidates(
   const timeoutMs = Number(config.llmTimeoutMs) || 40_000
   const startedAt = Date.now()
 
-  let result = await streamCompletion(provider, messages, 800, timeoutMs)
+  let result = await streamCompletion(provider, messages, 1600, timeoutMs)
 
-  // 推理模型偶尔把 max_tokens 全花在 reasoning 上，content 为空。
-  // 这里不做无限重试：加长一次即可，再空就交给上层 abstain。
-  if (!result.content.trim()) {
-    result = await streamCompletion(provider, messages, 1600, timeoutMs)
+  // 推理模型或 3 件套装输出长 sku_ids 时，可能出现 content 为空或 JSON 被截断。
+  // 只要解析不出合法 JSON 就加长一次重试，避免误触发 fallback 拒答。
+  if (!result.content.trim() || !parseJsonObject(result.content)) {
+    result = await streamCompletion(provider, messages, 3200, timeoutMs)
   }
 
   return {
