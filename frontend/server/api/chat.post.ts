@@ -11,9 +11,10 @@ import {
   fetchCandidates,
   fetchProductsByIds,
   type AmbientInput,
+  type CandidateItem,
   type CandidatesPayload,
 } from '../utils/catalogClient'
-import { selectFromCandidates } from '../utils/llmSelect'
+import { formatFriendlyLlmError, selectFromCandidates } from '../utils/llmSelect'
 import { detectAmbientNeed, resolveAmbientContext, type AmbientContext } from '../utils/sceneContext'
 import { toRecommendation, verifySelection } from '../utils/verifyRecommendation'
 import {
@@ -31,6 +32,7 @@ interface IncomingMessage {
 
 interface ChatRequest {
   messages?: IncomingMessage[]
+  excluded_sku_ids?: string[]
 }
 
 /** Worker 端返回的商品结构（对应 worker/index.ts 的 rag_recommendation 分支）。 */
@@ -214,6 +216,122 @@ function isStandaloneProductRequest(message: string) {
   const hasStandaloneCue = /推荐|想买|想找|需要|有没有|给我|购买|选购|预算|价格|价位|不超过|不高于|元|块|人民币|rmb|cny/.test(text) || hasTargetedShoppingCue
 
   return hasKind && !hasReference && hasStandaloneCue
+}
+
+function sanitizeExcludedSkuIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return []
+  }
+
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const id = item.trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    result.push(id)
+    if (result.length >= 50) break
+  }
+  return result
+}
+
+function isSwapOrCheaperIntent(message: string): boolean {
+  const text = normalizeIntentText(message)
+  return /换一款|换一个|换个|换一换|别的款|其他款|其它款|再推荐|太贵|贵了|平替|便宜点|便宜些|更便宜|低价|性价比更高|预算低/.test(text)
+}
+
+function isBundleRequest(message: string): boolean {
+  const text = normalizeIntentText(message)
+  return /一套|全套|整套|穿搭|搭配|全家桶/.test(text)
+}
+
+function buildBundleSlotQueries(query: string): string[] {
+  if (!isBundleRequest(query)) {
+    return []
+  }
+
+  const text = normalizeIntentText(query)
+  if (/户外|徒步|登山|爬山|露营|滑雪|五台山|高海拔|冲锋衣|雪山|防风|防寒|装备|抗寒/.test(text)) {
+    return [
+      `${query} 冲锋衣 外套`,
+      `${query} 羽绒服 抓绒 保暖中层`,
+      `${query} 冲锋裤 登山鞋 徒步鞋`,
+    ]
+  }
+
+  if (/穿搭|服饰|服装|衣服|通勤|秋冬|春夏|男士|女士|出门|穿什么|上班/.test(text)) {
+    return [
+      `${query} 外套 上衣`,
+      `${query} 裤子 下装`,
+      `${query} 鞋 靴`,
+    ]
+  }
+
+  return []
+}
+
+const MAX_BUNDLE_CANDIDATES = 12
+
+function mergeBundlePayloads(
+  results: Array<{ payload: CandidatesPayload | null; error?: string; latencyMs: number }>,
+): { payload: CandidatesPayload | null; error?: string; latencyMs: number } {
+  const validResults = results.filter((item): item is { payload: CandidatesPayload; error?: string; latencyMs: number } => Boolean(item.payload))
+  const maxLatency = results.reduce((max, item) => Math.max(max, item.latencyMs), 0)
+
+  if (validResults.length === 0) {
+    return {
+      payload: null,
+      error: results.find((item) => item.error)?.error ?? '商品库不可用',
+      latencyMs: maxLatency,
+    }
+  }
+
+  const merged: CandidateItem[] = []
+  const seen = new Set<string>()
+  const maxSlotLen = Math.max(...validResults.map((item) => item.payload.candidates.length), 0)
+
+  // 轮询交错合并，确保 2–3 个子槽位都能均衡进入 Top 12 候选池
+  for (let i = 0; i < maxSlotLen && merged.length < MAX_BUNDLE_CANDIDATES; i++) {
+    for (const item of validResults) {
+      const candidate = item.payload.candidates[i]
+      if (!candidate || seen.has(candidate.sku_id)) continue
+      seen.add(candidate.sku_id)
+      merged.push(candidate)
+      if (merged.length >= MAX_BUNDLE_CANDIDATES) break
+    }
+  }
+
+  const evidenceSet = new Set<string>()
+  let bestNote = ''
+  let bestProfile: CandidatesPayload['profile']
+  let maxRetrievalMs = 0
+
+  for (const item of validResults) {
+    if (item.payload.constraints?.note && item.payload.constraints.note.length > bestNote.length) {
+      bestNote = item.payload.constraints.note
+    }
+    for (const ev of item.payload.constraints?.evidence ?? []) {
+      if (ev) evidenceSet.add(ev)
+    }
+    if (!bestProfile && item.payload.profile) {
+      bestProfile = item.payload.profile
+    }
+    if (typeof item.payload.retrieval_ms === 'number') {
+      maxRetrievalMs = Math.max(maxRetrievalMs, item.payload.retrieval_ms)
+    }
+  }
+
+  return {
+    payload: {
+      candidates: merged,
+      constraints: { note: bestNote, evidence: [...evidenceSet] },
+      valid_ids: merged.map((candidate) => candidate.sku_id),
+      profile: bestProfile,
+      retrieval_ms: maxRetrievalMs || maxLatency,
+    },
+    latencyMs: maxLatency,
+  }
 }
 
 function normalizeIntentText(message: string) {
@@ -483,23 +601,35 @@ async function runCatalogGrounded(
   config: ReturnType<typeof useRuntimeConfig>,
   messages: IncomingMessage[],
   metrics: PipelineMetrics,
+  excludedSkuIds: string[] = [],
 ): Promise<{ handled: boolean; reason?: string }> {
   const latestUserText = getLatestUserText(messages)
 
   // ── intent：把多轮压成检索句（条件解析本身在 Worker 里，计入 retrieval）──
   const intentStartedAt = Date.now()
   const query = buildRetrievalQuery(messages) || latestUserText
+  const activeExcludedSkuIds = isSwapOrCheaperIntent(latestUserText) ? excludedSkuIds : []
   metrics.intent_ms = Date.now() - intentStartedAt
 
   // ── ambient：全程唯一允许联网的一步 ───────────────────────
   // 只有「地点 + 时间/天气意图」同时成立才发请求。它不产出任何商品，
   // 只带回一个气温/风力数字，立刻交给本地库去筛。
   const ambient = await resolveAmbientStage(event, config, query, metrics)
+  const ambientInput = ambient ? toAmbientInput(ambient) : null
 
   // ── retrieval ─────────────────────────────────────────────
   emitStage(event, 'retrieval')
 
-  const retrieval = await fetchCandidates(config, query, 6000, ambient ? toAmbientInput(ambient) : null)
+  const bundleSlotQueries = buildBundleSlotQueries(query)
+  const retrieval = bundleSlotQueries.length > 0
+    ? mergeBundlePayloads(
+        await Promise.all(
+          bundleSlotQueries.map((slotQuery) =>
+            fetchCandidates(config, slotQuery, 6000, ambientInput, activeExcludedSkuIds),
+          ),
+        ),
+      )
+    : await fetchCandidates(config, query, 6000, ambientInput, activeExcludedSkuIds)
   const payload = retrieval.payload
 
   metrics.retrieval_ms = payload?.retrieval_ms ?? retrieval.latencyMs
@@ -573,15 +703,28 @@ async function runCatalogGrounded(
   // ── select：模型只允许挑 sku_id ───────────────────────────
   emitStage(event, 'select', { candidate_count: candidates.length })
 
-  const llmResult = hasLlmProvider(config)
-    ? await selectFromCandidates(config, {
+  let llmResult = null
+  if (hasLlmProvider(config)) {
+    try {
+      llmResult = await selectFromCandidates(config, {
         query: latestUserText,
         history: toChatHistory(messages).slice(0, -1),
         candidates,
         constraintsNote: payload.constraints.note,
         today: new Date().toISOString().slice(0, 10),
       })
-    : null
+    } catch (error) {
+      const rawReason = error instanceof Error ? error.message : String(error)
+      console.error('[chat] 上游模型选择失败：', error)
+      metrics.status = 'error'
+      metrics.pipeline = 'catalog_grounded'
+      metrics.error = rawReason
+
+      writeEvent(event, 'error', { message: formatFriendlyLlmError(error) })
+      writeEvent(event, 'done', { source: 'llm_error' })
+      return { handled: true }
+    }
+  }
 
   if (llmResult) {
     metrics.ttft_ms = llmResult.ttftMs
@@ -591,10 +734,12 @@ async function runCatalogGrounded(
     metrics.cache_hit_rate = cacheHitRate(llmResult.usage.cacheHitTokens, llmResult.usage.cacheMissTokens)
   }
 
+  const fallbackCandidate = pickTopCandidate(candidates)
   const outcome = llmResult?.outcome ?? {
     status: 'recommend' as const,
-    skuId: pickTopCandidate(candidates)?.sku_id ?? null,
-    chatReply: `我建议先看这款：${describeCandidate(pickTopCandidate(candidates))}。`,
+    skuId: fallbackCandidate?.sku_id ?? null,
+    skuIds: fallbackCandidate?.sku_id ? [fallbackCandidate.sku_id] : [],
+    chatReply: `我建议先看这款：${describeCandidate(fallbackCandidate)}。`,
     missing: '',
     raw: '',
   }
@@ -628,27 +773,49 @@ async function runCatalogGrounded(
   emitStage(event, 'verify')
   const verifyStartedAt = Date.now()
 
-  const lookup = await fetchProductsByIds(config, [outcome.skuId ?? ''])
-  const verdict = verifySelection({
-    skuId: outcome.skuId,
-    validIds,
-    lookup: lookup.payload,
-    candidates,
-    budget: payload.profile?.budget ?? null,
-  })
+  const targetSkuIds = outcome.skuIds?.length
+    ? outcome.skuIds
+    : outcome.skuId
+      ? [outcome.skuId]
+      : []
+
+  const lookup = await fetchProductsByIds(config, targetSkuIds)
+  const verdicts = targetSkuIds.map((skuId) => ({
+    skuId,
+    verdict: verifySelection({
+      skuId,
+      validIds,
+      lookup: lookup.payload,
+      candidates,
+      budget: payload.profile?.budget ?? null,
+    }),
+  }))
 
   metrics.verify_ms = Date.now() - verifyStartedAt
 
-  if (!verdict.ok) {
-    // 回读失败/货号不合法：宁可如实 abstain，也不拿候选快照糊一张卡。
-    console.warn(
-      '[chat] 验钞机拦截：%s sku=%s detail=%s',
-      verdict.reason,
-      outcome.skuId ?? '无',
-      verdict.detail ?? '',
-    )
+  const verifiedRecs = []
+  let firstRejected: { skuId: string; reason: string; detail?: string } | null = null
 
-    const text = verdict.reason === 'budget_exceeded'
+  for (const item of verdicts) {
+    if (item.verdict.ok) {
+      verifiedRecs.push(toRecommendation(item.verdict.product, item.verdict.candidate, outcome.chatReply))
+    } else {
+      console.warn(
+        '[chat] 验钞机拦截：%s sku=%s detail=%s',
+        item.verdict.reason,
+        item.skuId || '无',
+        item.verdict.detail ?? '',
+      )
+      if (!firstRejected) {
+        firstRejected = { skuId: item.skuId, reason: item.verdict.reason, detail: item.verdict.detail }
+      }
+    }
+  }
+
+  if (verifiedRecs.length === 0) {
+    // 回读失败/货号不合法：宁可如实 abstain，也不拿候选快照糊一张卡。
+    const reason = firstRejected?.reason ?? 'empty_sku'
+    const text = reason === 'budget_exceeded'
       ? '我核了一下价格，这款超出你的预算，就不硬推了。要不要我把预算放宽一点再找？'
       : '这次核验货号没通过，我不敢直接给你卡片。要不要我换一个条件再找一轮？'
 
@@ -661,7 +828,7 @@ async function runCatalogGrounded(
       stage: 'no_vector_match',
       model: llmResult?.provider,
       candidate_count: candidates.length,
-      rejected: { reason: verdict.reason, sku_id: outcome.skuId },
+      rejected: { reason, sku_id: firstRejected?.skuId ?? outcome.skuId },
     })
     writeEvent(event, 'done', { source: 'catalog_verify_rejected' })
 
@@ -670,10 +837,10 @@ async function runCatalogGrounded(
     return { handled: true }
   }
 
-  const recommendation = toRecommendation(verdict.product, verdict.candidate, outcome.chatReply)
+  const primaryRecommendation = verifiedRecs[0]
 
   writeEvent(event, 'chunk', { text: outcome.chatReply })
-  writeEvent(event, 'product', { product: recommendation })
+  writeEvent(event, 'product', { product: primaryRecommendation })
   writeEvent(event, 'meta', {
     mode: llmResult ? 'llm' : 'catalog',
     engine: 'catalog' satisfies Engine,
@@ -685,7 +852,10 @@ async function runCatalogGrounded(
     constraints_note: payload.constraints.note || undefined,
     ambient_note: ambient?.summary || undefined,
     verified: true,
-    sku_id: verdict.product.sku_id,
+    sku_id: primaryRecommendation.sku_id,
+    sku_ids: verifiedRecs.map((item) => item.sku_id).filter(Boolean),
+    recommendation: primaryRecommendation,
+    recommendations: verifiedRecs.length > 1 ? verifiedRecs : undefined,
   })
   writeEvent(event, 'done', { source: 'catalog_grounded' })
 
@@ -841,6 +1011,7 @@ export default defineEventHandler(async (event) => {
   const config = useRuntimeConfig()
   const body = await readBody<ChatRequest>(event).catch(() => null)
   const messages = sanitizeMessages(body?.messages)
+  const excludedSkuIds = sanitizeExcludedSkuIds(body?.excluded_sku_ids)
   const latestUserText = getLatestUserText(messages)
 
   const metrics = createMetrics(createRequestId())
@@ -920,15 +1091,13 @@ export default defineEventHandler(async (event) => {
         event.node.res.statusCode = 503
       }
       writeEvent(event, 'error', {
-        message: hasLlmProvider(config)
-          ? `定品失败：大模型（${primary.reason ?? '原因未知'}）、商品库兜底（${fallback.reason ?? '原因未知'}）都没取到，稍后再试一次。`
-          : '尚未配置买手大模型（DEEPSEEK_API_KEY / DEEPSEEK_BASE_URL / DEEPSEEK_MODEL），无法定品。',
+        message: formatFriendlyLlmError(primary.reason ?? fallback.reason ?? '服务暂时不可用'),
       })
       return
     }
 
     // ── 默认：catalog_grounded ───────────────────────────────
-    const catalog = await runCatalogGrounded(event, config, messages, metrics)
+    const catalog = await runCatalogGrounded(event, config, messages, metrics, excludedSkuIds)
 
     if (catalog.handled) {
       return
@@ -970,7 +1139,7 @@ export default defineEventHandler(async (event) => {
       event.node.res.statusCode = 502
     }
     writeEvent(event, 'error', {
-      message: error instanceof Error ? error.message : '顾问服务暂时不可用。',
+      message: formatFriendlyLlmError(error),
     })
   } finally {
     if (heartbeat) {

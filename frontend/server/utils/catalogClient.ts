@@ -116,6 +116,7 @@ export async function fetchCandidates(
   message: string,
   timeoutMs = 6000,
   ambient: AmbientInput | null = null,
+  excludedSkuIds: string[] = [],
 ): Promise<{ payload: CandidatesPayload | null; error?: string; latencyMs: number }> {
   const base = resolveWorkerBaseUrl(config)
   const startedAt = Date.now()
@@ -124,10 +125,21 @@ export async function fetchCandidates(
     return { payload: null, error: '未配置 WORKER_BASE_URL / WORKER_CHAT_URL', latencyMs: 0 }
   }
 
+  const requestBody: Record<string, unknown> = { message }
+  if (ambient) {
+    requestBody.ambient = ambient
+  }
+  const cleanExcluded = excludedSkuIds
+    .map((id) => (typeof id === 'string' ? id.trim() : ''))
+    .filter(Boolean)
+  if (cleanExcluded.length > 0) {
+    requestBody.excluded_sku_ids = [...new Set(cleanExcluded)]
+  }
+
   try {
     const payload = (await postJson(
       `${base}/api/candidates`,
-      ambient ? { message, ambient } : { message },
+      requestBody,
       timeoutMs,
     )) as CandidatesPayload
 

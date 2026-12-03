@@ -25,7 +25,7 @@
           class="message-stack space-y-3"
           :class="[
             message.role === 'user' ? 'user-stack' : 'assistant-stack',
-            message.recommendation ? 'has-recommendation' : '',
+            getRecommendations(message).length > 0 ? 'has-recommendation' : '',
           ]"
         >
           <div
@@ -59,7 +59,34 @@
               {{ reply }}
             </button>
           </div>
-          <RecommendationCard v-if="message.recommendation" :recommendation="message.recommendation" />
+          <div
+            v-if="getRecommendations(message).length > 0"
+            class="recommendation-list"
+            :class="{ 'is-bundle': getRecommendations(message).length > 1 }"
+          >
+            <RecommendationCard
+              v-for="(item, recIndex) in getRecommendations(message)"
+              :key="item.sku_id || `${message.id}-${recIndex}`"
+              :recommendation="item"
+            />
+          </div>
+          <div
+            v-if="showSwapActions(message, index)"
+            class="quick-replies swap-actions"
+            role="group"
+            aria-label="推荐快捷操作"
+          >
+            <button
+              v-for="action in SWAP_ACTIONS"
+              :key="action"
+              type="button"
+              class="quick-reply-chip ui-meta"
+              :disabled="disabled"
+              @click="handleQuickReply(action)"
+            >
+              {{ action }}
+            </button>
+          </div>
           <!-- 联网只用来补实时背景，这一行让用户知道筛选依据里到底含了什么外部信息 -->
           <p v-if="message.ambientNote" class="ambient-note">{{ message.ambientNote }}</p>
         </div>
@@ -69,7 +96,9 @@
 </template>
 
 <script setup lang="ts">
-import type { ChatMessage } from '~/types/recommendation'
+import type { ChatMessage, Recommendation } from '~/types/recommendation'
+
+const SWAP_ACTIONS = ['换一款看看', '找更便宜的平替'] as const
 
 const props = defineProps<{
   messages: ChatMessage[]
@@ -82,6 +111,14 @@ const emit = defineEmits<{
 
 const viewport = ref<HTMLElement | null>(null)
 
+function getRecommendations(message: ChatMessage): Recommendation[] {
+  if (Array.isArray(message.recommendations) && message.recommendations.length > 0) {
+    return message.recommendations
+  }
+
+  return message.recommendation ? [message.recommendation] : []
+}
+
 /**
  * 仅对最后一条且非流式中的 clarify 助手消息展示快捷追问胶囊，
  * 发出下一句后自动消失，避免历史对话里按钮刷屏。
@@ -90,13 +127,23 @@ function getQuickReplies(message: ChatMessage, index: number): string[] {
   if (index !== props.messages.length - 1) return []
   if (message.role !== 'assistant' || message.isStreaming) return []
   if (message.status && message.status !== 'clarify') return []
-  if (message.recommendation) return []
+  if (getRecommendations(message).length > 0) return []
   if (!Array.isArray(message.quick_replies) || message.quick_replies.length === 0) return []
 
   return message.quick_replies
     .map((item) => (typeof item === 'string' ? item.trim() : ''))
     .filter(Boolean)
     .slice(0, 4)
+}
+
+/**
+ * 仅对最后一条带推荐卡片且非流式的助手消息展示「换一款看看 / 找更便宜的平替」，
+ * 发出下一句后自动消失。
+ */
+function showSwapActions(message: ChatMessage, index: number): boolean {
+  if (index !== props.messages.length - 1) return false
+  if (message.role !== 'assistant' || message.isStreaming) return false
+  return getRecommendations(message).length > 0
 }
 
 function handleQuickReply(reply: string) {
@@ -317,12 +364,23 @@ onMounted(scrollToBottom)
   color: rgba(100, 116, 139, 0.85);
 }
 
-/* clarify 态快捷追问胶囊：克制的毛玻璃胶囊按钮，贴在助手气泡下方 */
+/* clarify 态快捷追问胶囊 & 推荐卡片下方平替/换款胶囊 */
+.recommendation-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  width: 100%;
+}
+
 .quick-replies {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
   max-width: min(34rem, calc(100vw - 5.75rem));
+}
+
+.swap-actions {
+  margin-top: 0.15rem;
 }
 
 .quick-reply-chip {

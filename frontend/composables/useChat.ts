@@ -6,6 +6,14 @@ const quickPrompts = ['给我推荐半袖', '想找一把办公椅', '小卧室�
 interface StreamTarget {
   assistantMessage: ChatMessage
   activeRecommendation: Ref<Recommendation | null>
+  recommendedSkuIds: Set<string>
+}
+
+function recordSkuId(bucket: Set<string>, recommendation?: Recommendation | null) {
+  const id = typeof recommendation?.sku_id === 'string' ? recommendation.sku_id.trim() : ''
+  if (id) {
+    bucket.add(id)
+  }
 }
 
 /** 按空行切出完整的 SSE 事件块；末尾不完整的那段留给下一次拼接。 */
@@ -17,7 +25,7 @@ function splitServerEvents(buffer: string) {
   }
 }
 
-function applyServerEvent(rawEvent: string, { assistantMessage, activeRecommendation }: StreamTarget) {
+function applyServerEvent(rawEvent: string, { assistantMessage, activeRecommendation, recommendedSkuIds }: StreamTarget) {
   const lines = rawEvent.split('\n')
   const eventName = lines.find((line) => line.startsWith('event:'))?.slice(6).trim()
   const payload = lines.find((line) => line.startsWith('data:'))?.slice(5).trim()
@@ -51,6 +59,7 @@ function applyServerEvent(rawEvent: string, { assistantMessage, activeRecommenda
     assistantMessage.recommendation = data.product
     assistantMessage.stage = undefined
     activeRecommendation.value = data.product
+    recordSkuId(recommendedSkuIds, data.product)
     return
   }
 
@@ -59,22 +68,45 @@ function applyServerEvent(rawEvent: string, { assistantMessage, activeRecommenda
     return
   }
 
-  // meta 可能带两类信息：卡片是否保留、本轮是否参考了实时天气。
+  // meta 可能带多种信息：三态状态、快捷追问、套装多卡、实时天气注脚、以及卡片是否保留。
   if (eventName === 'meta') {
     if (data.ambient_note) assistantMessage.ambientNote = data.ambient_note
+    if (data.status === 'recommend' || data.status === 'clarify' || data.status === 'abstain') {
+      assistantMessage.status = data.status
+    }
+    if (Array.isArray(data.quick_replies)) {
+      assistantMessage.quick_replies = data.quick_replies
+    }
 
     // 非定品阶段（思考中 / 追问 / 无货）没有卡片，清掉上一轮残留。
     if (data.stage && data.stage !== 'rag_recommendation') {
       assistantMessage.recommendation = null
+      assistantMessage.recommendations = undefined
       activeRecommendation.value = null
       return
     }
+
+    if (Array.isArray(data.recommendations) && data.recommendations.length > 0) {
+      assistantMessage.recommendations = data.recommendations
+      assistantMessage.recommendation = data.recommendations[0]
+      activeRecommendation.value = data.recommendations[0]
+      assistantMessage.stage = undefined
+      for (const item of data.recommendations) {
+        recordSkuId(recommendedSkuIds, item)
+      }
+    } else if (data.recommendation && !assistantMessage.recommendation) {
+      assistantMessage.recommendation = data.recommendation
+      activeRecommendation.value = data.recommendation
+      assistantMessage.stage = undefined
+      recordSkuId(recommendedSkuIds, data.recommendation)
+    }
+    return
   }
 
   if (eventName === 'error') {
-    assistantMessage.content = data.message
-      ? `顾问服务暂时有些不稳定：${data.message}`
-      : '顾问服务暂时有些不稳定，请稍后再试。'
+    assistantMessage.content = typeof data.message === 'string' && data.message.trim()
+      ? data.message.trim()
+      : '买手顾问暂时有点忙，请稍后再试。'
   }
 }
 
@@ -88,12 +120,14 @@ export function useChat() {
   const nextId = ref(2)
   const activeRecommendation = ref<Recommendation | null>(null)
   const messages = ref<ChatMessage[]>(welcomeMessages())
+  const recommendedSkuIds = new Set<string>()
 
   function resetChat() {
     draft.value = ''
     isStreaming.value = false
     nextId.value = 2
     activeRecommendation.value = null
+    recommendedSkuIds.clear()
     messages.value = welcomeMessages()
   }
 
@@ -103,11 +137,25 @@ export function useChat() {
       return
     }
 
+    // 收集本会话历史助手消息里已推荐过的所有 sku_id，用于「换一款 / 平替」去重排除
+    for (const message of messages.value) {
+      if (message.role !== 'assistant') continue
+      recordSkuId(recommendedSkuIds, message.recommendation)
+      if (Array.isArray(message.recommendations)) {
+        for (const item of message.recommendations) {
+          recordSkuId(recommendedSkuIds, item)
+        }
+      }
+    }
+    const excludedSkuIds = [...recommendedSkuIds]
+
     messages.value.push({ id: nextId.value++, role: 'user', content: userText, recommendation: null })
     draft.value = ''
     activeRecommendation.value = null
     messages.value = messages.value.map((message) =>
-      message.recommendation ? { ...message, recommendation: null } : message,
+      message.recommendation || message.recommendations?.length
+        ? { ...message, recommendation: null, recommendations: undefined }
+        : message,
     )
 
     const requestMessages = messages.value.map(({ role, content }) => ({ role, content }))
@@ -115,18 +163,21 @@ export function useChat() {
     messages.value.push({ id: nextId.value++, role: 'assistant', content: '', isStreaming: true, recommendation: null })
     // 取响应式代理：直接改原始对象不会触发界面更新。
     const assistantMessage = messages.value.at(-1)!
-    const target: StreamTarget = { assistantMessage, activeRecommendation }
+    const target: StreamTarget = { assistantMessage, activeRecommendation, recommendedSkuIds }
     isStreaming.value = true
 
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: requestMessages }),
+        body: JSON.stringify({
+          messages: requestMessages,
+          ...(excludedSkuIds.length > 0 ? { excluded_sku_ids: excludedSkuIds } : {}),
+        }),
       })
 
       if (!response.ok) {
-        throw new Error((await response.text()) || '顾问服务暂时不可用。')
+        throw new Error('顾问服务暂时不可用。')
       }
 
       if (!response.body) {
@@ -156,10 +207,8 @@ export function useChat() {
       if (!assistantMessage.content.trim()) {
         assistantMessage.content = '我暂时还没有整理出明确判断，你可以再补一句你更想要的氛围或使用方式。'
       }
-    } catch (error) {
-      assistantMessage.content = error instanceof Error
-        ? `连接顾问服务时出现问题：${error.message}`
-        : '连接顾问服务时出现了未知问题。'
+    } catch {
+      assistantMessage.content = '买手顾问暂时有点忙，请稍后再试。'
     } finally {
       assistantMessage.isStreaming = false
       isStreaming.value = false

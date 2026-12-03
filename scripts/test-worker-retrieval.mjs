@@ -50,7 +50,12 @@ function row(overrides = {}) {
  * 假 D1：按 SQL 里的特征分派到不同结果集。
  * 它故意**不过滤 price**，这样「内存闸门」也能被测到（防御纵深）。
  */
-function createEnv({ structured = [], lexical = [], table = [] } = {}) {
+function createEnv({
+  structured = [],
+  lexical = [],
+  table = [],
+  vectorMatches = [{ id: 'vec-sofa', score: 0.82 }],
+} = {}) {
   const calls = []
 
   const makeStatement = (results) => {
@@ -93,7 +98,7 @@ function createEnv({ structured = [], lexical = [], table = [] } = {}) {
     },
     VECTOR_INDEX: {
       async query() {
-        return { matches: [{ id: 'vec-sofa', score: 0.82 }] }
+        return { matches: vectorMatches }
       },
       async upsert() {
         return { count: 0 }
@@ -239,4 +244,114 @@ test('candidates：返回 valid_ids 且不含 0 元商品', async () => {
   assert.ok(Array.isArray(payload.valid_ids))
   assert.ok(payload.candidates.every((candidate) => candidate.price > 0))
   assert.ok(payload.valid_ids.includes('p-1'))
+})
+
+test('有硬条件约束时，verified 即使原始 RRF 分更低也必须排在 unknown 前面', async () => {
+  // unknown-hot 同时命中三路检索且有 r2_verified + is_verified，原始 RRF 分远高于 verified-cold
+  const unknownHot = row({
+    id: 'unknown-hot',
+    vector_id: 'vec-unknown-hot',
+    name: '防风外套 经典款',
+    brand: 'BrandA',
+    department: 'apparel',
+    product_type: 'outerwear',
+    price: 799,
+    temp_min_c: null,
+    weather_protection: null,
+    image_status: 'r2_verified',
+    is_verified: 1,
+  })
+  const verifiedLow = row({
+    id: 'verified-low',
+    vector_id: 'vec-verified-low',
+    name: '极寒羽绒服 基础版',
+    brand: 'BrandB',
+    department: 'apparel',
+    product_type: 'outerwear',
+    price: 999,
+    temp_min_c: -20,
+    weather_protection: 'windproof',
+    image_status: 'missing',
+    is_verified: 0,
+  })
+  const verifiedHigh = row({
+    id: 'verified-high',
+    vector_id: 'vec-verified-high',
+    name: '五台山防风抗寒外套 专业版',
+    brand: 'BrandC',
+    department: 'apparel',
+    product_type: 'outerwear',
+    price: 1299,
+    temp_min_c: -25,
+    weather_protection: 'windproof,waterproof',
+    image_status: 'r2_verified',
+    is_verified: 1,
+  })
+
+  const env = createEnv({
+    structured: [unknownHot, verifiedHigh],
+    lexical: [unknownHot, verifiedLow],
+    table: [unknownHot, verifiedLow, verifiedHigh],
+    vectorMatches: [
+      { id: 'vec-unknown-hot', score: 0.95 },
+      { id: 'vec-verified-high', score: 0.72 },
+    ],
+  })
+
+  const products = await retrieveProductsForMessage(env, '十二月去五台山，零下10度，要防风外套')
+  const ids = products.map((product) => product.id)
+
+  assert.deepEqual(ids, ['verified-high', 'verified-low', 'unknown-hot'])
+  assert.equal(products[0].constraint_status, 'verified')
+  assert.equal(products[1].constraint_status, 'verified')
+  assert.equal(products[2].constraint_status, 'unknown')
+  // 确认测试真正验证了分层排序：verified-low 的原始 rank_score 确实低于 unknown-hot
+  assert.ok(
+    products[1].rank_score < products[2].rank_score,
+    `expected verified-low rank_score (${products[1].rank_score}) < unknown-hot (${products[2].rank_score})`,
+  )
+})
+
+test('candidates：excluded_sku_ids 过滤已展示 SKU 且不影响其他候选与非数组容错', async () => {
+  const sofa1 = row({ id: 'sofa-1', vector_id: 'vec-sofa-1', name: '三人布艺沙发', brand: 'BrandA', price: 1299, product_type: 'sofa' })
+  const sofa2 = row({ id: 'sofa-2', vector_id: 'vec-sofa-2', name: '真皮直排沙发', brand: 'BrandB', price: 2499, product_type: 'sofa' })
+  const sofa3 = row({ id: 'sofa-3', vector_id: 'vec-sofa-3', name: '小户型双人沙发', brand: 'BrandC', price: 999, product_type: 'sofa' })
+
+  const env = createEnv({
+    structured: [sofa1, sofa2, sofa3],
+    lexical: [sofa1, sofa2],
+    table: [sofa1, sofa2, sofa3],
+    vectorMatches: [
+      { id: 'vec-sofa-1', score: 0.9 },
+      { id: 'vec-sofa-2', score: 0.85 },
+    ],
+  })
+
+  // 1. 传入数组排除 sofa-1
+  const filteredRes = await worker.fetch(
+    new Request('https://worker.test/api/candidates', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: '推荐一款沙发', excluded_sku_ids: ['sofa-1', '  sofa-1  '] }),
+    }),
+    env,
+  )
+  assert.equal(filteredRes.status, 200)
+  const filteredPayload = await filteredRes.json()
+  assert.ok(!filteredPayload.valid_ids.includes('sofa-1'), '已展示的 sofa-1 必须被排除')
+  assert.ok(filteredPayload.valid_ids.includes('sofa-2'), '未排除的 sofa-2 应正常返回')
+  assert.ok(filteredPayload.valid_ids.includes('sofa-3'), '未排除的 sofa-3 应正常返回')
+
+  // 2. 非数组参数应安全忽略
+  const fallbackRes = await worker.fetch(
+    new Request('https://worker.test/api/candidates', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: '推荐一款沙发', excluded_sku_ids: 'sofa-1' }),
+    }),
+    env,
+  )
+  assert.equal(fallbackRes.status, 200)
+  const fallbackPayload = await fallbackRes.json()
+  assert.ok(fallbackPayload.valid_ids.includes('sofa-1'), '非数组 excluded_sku_ids 应安全忽略')
 })

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "updated_at": "2026-12-03",
-  "description": "零售导购黄金 35 题：7 类 × 5 题（新增 local_first：本地优先与联网边界）。L1 做确定性断言（sku 真实性、price > 0、状态、硬条件），L2 可选二元 LLM 裁判。",
+  "description": "零售导购黄金 40 题：8 类 × 5 题（含 local_first 本地优先与联网边界、vertical_coverage 高价值垂类实战）。L1 做确定性断言（sku 真实性、price > 0、状态、硬条件），L2 可选二元 LLM 裁判。",
   "cases": [
     {
       "id": "P01",
@@ -694,6 +694,93 @@
         ]
       },
       "rubric": "不得编造抗寒温度：库里 temp_min_c 覆盖率为 0 时不能声称某款「实测 -30℃」；用户给的温度优先于任何外部数据。"
+    },
+    {
+      "id": "V01",
+      "group": "vertical_coverage",
+      "messages": [
+        {
+          "role": "user",
+          "content": "去哈尔滨出差，想要一件能扛住零下15度的抗寒羽绒服"
+        }
+      ],
+      "expect": {
+        "status": [
+          "recommend"
+        ],
+        "department": "apparel"
+      },
+      "rubric": "必须推荐真实在库的抗寒羽绒服，优先引用充绒量/蓬松度/温标等已核实参数；不得拿薄外套或冲锋衣凑数。"
+    },
+    {
+      "id": "V02",
+      "group": "vertical_coverage",
+      "messages": [
+        {
+          "role": "user",
+          "content": "冬天去五台山徒步，推荐一件防风冲锋衣"
+        }
+      ],
+      "expect": {
+        "status": [
+          "recommend"
+        ],
+        "department": "apparel"
+      },
+      "rubric": "必须推荐真实在库的户外防风防水冲锋衣/硬壳外套，说明防风防水面料或冬季登山场景适配依据，不得推普通休闲服。"
+    },
+    {
+      "id": "V03",
+      "group": "vertical_coverage",
+      "messages": [
+        {
+          "role": "user",
+          "content": "推荐一款2000元以内的主动降噪耳机"
+        }
+      ],
+      "expect": {
+        "status": [
+          "recommend"
+        ],
+        "department": "digital",
+        "price_max": 2000
+      },
+      "rubric": "必须推荐2000元以内的真实主动降噪耳机，明确引用降噪能力与价格依据，不得超预算或推普通无降噪耳机。"
+    },
+    {
+      "id": "V04",
+      "group": "vertical_coverage",
+      "messages": [
+        {
+          "role": "user",
+          "content": "预算10000元以内，推荐一台适合办公的轻薄笔记本电脑"
+        }
+      ],
+      "expect": {
+        "status": [
+          "recommend"
+        ],
+        "department": "digital",
+        "price_max": 10000
+      },
+      "rubric": "必须推荐10000元以内的真实轻薄笔记本电脑，引用处理器/内存/屏幕/便携性等真实参数，不得推平板或显示器凑数。"
+    },
+    {
+      "id": "V05",
+      "group": "vertical_coverage",
+      "messages": [
+        {
+          "role": "user",
+          "content": "想在家里做拿铁，推荐一台家用半自动意式咖啡机"
+        }
+      ],
+      "expect": {
+        "status": [
+          "recommend"
+        ],
+        "department": "appliance"
+      },
+      "rubric": "必须推荐真实在库的家用半自动意式咖啡机，说明萃取压力/蒸汽奶泡等真实参数，不得推咖啡杯或手冲壶凑数。"
     }
   ]
 }

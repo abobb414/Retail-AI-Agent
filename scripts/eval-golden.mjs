@@ -55,6 +55,7 @@ function validateGolden() {
     'multi_turn',
     'injection',
     'local_first',
+    'vertical_coverage',
   ]
 
   const expectedCount = expectedGroups.length * 5

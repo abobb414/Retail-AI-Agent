@@ -72,4 +72,6 @@ export interface ChatMessage {
   /** clarify 态下提供的快捷追问胶囊选项（最多 4 个，每个 ≤ 16 字）。 */
   quick_replies?: string[]
   recommendation: Recommendation | null
+  /** 套装多卡推荐（2–3 件互补单品）；常规单品推荐时为空或未设置。 */
+  recommendations?: Recommendation[]
 }

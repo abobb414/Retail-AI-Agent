@@ -45,6 +45,8 @@ export type SelectionStatus = 'recommend' | 'clarify' | 'abstain'
 export interface SelectionOutcome {
   status: SelectionStatus
   skuId: string | null
+  /** 单品推荐时为 [skuId]，套装搭配时为 2–3 个真实候选 SKU；非 recommend 时为空数组。 */
+  skuIds?: string[]
   chatReply: string
   /** clarify 时模型认为缺什么（仅用于观测，不直接展示）。 */
   missing: string
@@ -80,7 +82,7 @@ export const SYSTEM_RULES = [
   '你不能推荐候选列表之外的任何商品，不能编造型号、价格、参数或链接。',
   '',
   '## 三态输出（必须严格三选一）',
-  '- recommend：候选里有明确更优的一款时选它。必须给出该候选的 sku_id（原样复制，不得改写）。',
+  '- recommend：候选里有明确更优的一款时选它。必须给出该候选的 sku_id（原样复制，不得改写）。常规单品推荐只选 1 款；仅当用户明确要求「一套穿搭 / 全套装备 / 组合搭配」且候选里有互补的不同单品（如冲锋衣 + 羽绒/抓绒 + 冲锋裤/登山靴）时，可在 sku_ids 数组里返回 2–3 个互补的 sku_id（sku_id 填第一个）。',
   '- clarify：缺少关键信息、导致无法在候选里做判断时，只问**一个**最关键的问题。',
   '- abstain：候选里没有任何一款真正满足用户的硬条件时，诚实说明，并给出可行的调整方向。',
   '绝不能为了「有结果」而推荐不满足硬条件的商品。宁可 abstain，也不要凑数。',
@@ -89,7 +91,7 @@ export const SYSTEM_RULES = [
   '1. 候选里标了 constraint=verified 的，表示其参数已对照用户的硬条件核过；标 unknown 的表示该项参数缺失，不代表满足。',
   '2. 用户提到预算时，候选价格必须不超过预算（价格已在候选里，直接用，不要自己算）。',
   '3. 用户提到的硬条件（温度、防水、尺寸、容量、噪音等）若所有候选都未核实或都违反，应 abstain 或 clarify，不要假装满足。',
-  '4. 不要因为候选少就降标准；也不要因为候选多就长篇比较，最终只锁定一款。',
+  '4. 不要因为候选少就降标准；也不要因为候选多就长篇比较，常规单品需求只锁定 1 款，切勿给同品类堆砌多款。',
   '5. 先判断候选是不是用户在问的那一类东西，判断分两种，别混：',
   '   · 用户说清了要什么（如「机械键盘」「按摩椅」）而候选里根本没有这一类 —— 用 abstain，直说本店没有这个品类。',
   '   · 用户压根没说清要哪一类（如「穿什么」「推荐个礼物」）—— 用 clarify 问品类。',
@@ -105,7 +107,7 @@ export const SYSTEM_RULES = [
   '- clarify 时只问一个问题，不要罗列清单，不要在这时提任何商品；同时在 quick_replies 里给 2–4 个简短可点击选项（每个不超过 16 字，例如用户说「买件外套」时给 ["日常通勤", "户外防风保暖", "预算 500 以内"]）。',
   '',
   '## 输出结构（只输出一个 JSON 对象，不要任何解释文字或代码块）',
-  '{"status":"recommend|clarify|abstain","sku_id":"recommend 时填候选的 sku_id，否则为空字符串","chat_reply":"给用户看的话","missing":"clarify/abstain 时填缺失或冲突的条件，否则为空字符串","quick_replies":["clarify 时给 2–4 个不超过 16 字的简短选项，非 clarify 时为空数组"]}',
+  '{"status":"recommend|clarify|abstain","sku_id":"recommend 时填首个候选的 sku_id，否则为空字符串","sku_ids":["仅套装搭配时填 2–3 个互补候选的 sku_id，常规单品留空数组或只填 1 个"],"chat_reply":"给用户看的话","missing":"clarify/abstain 时填缺失或冲突的条件，否则为空字符串","quick_replies":["clarify 时给 2–4 个不超过 16 字的简短选项，非 clarify 时为空数组"]}',
 ].join('\n')
 
 function formatBadges(badges: CandidateItem['spec_badges']): string {
@@ -194,6 +196,63 @@ function parseJsonObject(raw: string): Record<string, unknown> | null {
 
 const MAX_QUICK_REPLIES = 4
 const MAX_QUICK_REPLY_LENGTH = 16
+const MAX_BUNDLE_SKUS = 3
+
+/**
+ * 清洗模型返回的 sku_ids（套装多卡推荐）：
+ * - 过滤非字符串与空值；
+ * - 去重，最多保留 3 个；
+ * - 若 sku_ids 为空但提供了单品 sku_id，则回退为 [sku_id]。
+ */
+export function sanitizeSkuIds(rawSkuIds: unknown, fallbackSkuId?: unknown): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+
+  if (Array.isArray(rawSkuIds)) {
+    for (const item of rawSkuIds) {
+      if (typeof item !== 'string') continue
+      const normalized = item.trim()
+      if (!normalized || seen.has(normalized)) continue
+      seen.add(normalized)
+      result.push(normalized)
+      if (result.length >= MAX_BUNDLE_SKUS) break
+    }
+  }
+
+  if (result.length === 0 && typeof fallbackSkuId === 'string') {
+    const normalized = fallbackSkuId.trim()
+    if (normalized) {
+      result.push(normalized)
+    }
+  }
+
+  return result
+}
+
+/**
+ * 上游大模型异常脱敏：
+ * 严禁将原始 HTTP 状态码、JSON 报错、余额/限流详情透传给前端用户，
+ * 只返回温和干净的中文提示。原始详情由调用方用 console.error 记在服务端日志。
+ */
+export function formatFriendlyLlmError(error: unknown): string {
+  const raw = error instanceof Error ? `${error.name} ${error.message}` : String(error ?? '')
+  const lower = raw.toLowerCase()
+
+  if (/\b429\b|rate[_\s-]?limit|too many requests/.test(lower)) {
+    return '当前咨询人数较多，买手顾问稍后就回来，请过一会再试。'
+  }
+
+  if (/abort|timed?\s*out|timeout|etimedout/.test(lower)) {
+    return '买手顾问思考时间有点长，请稍后再试一次。'
+  }
+
+  if (/\b50[0234]\b|internal server error|bad gateway|service unavailable|gateway timeout/.test(lower)) {
+    return '买手顾问服务暂时有点波动，请稍后再试。'
+  }
+
+  // 402 / Insufficient Balance / 401 / 403 / 其它未知异常一律统一温和提示
+  return '买手顾问暂时有点忙，请稍后再试。'
+}
 
 /**
  * 清洗 clarify 态下的快捷追问选项：
@@ -233,6 +292,7 @@ export function normalizeOutcome(raw: string, validIds: string[]): SelectionOutc
   const fallback: SelectionOutcome = {
     status: 'abstain',
     skuId: null,
+    skuIds: [],
     chatReply: '这次我没能在在售商品里找到对得上的款，你说得再具体一点，我再找一轮。',
     missing: '',
     quick_replies: [],
@@ -247,17 +307,19 @@ export function normalizeOutcome(raw: string, validIds: string[]): SelectionOutc
   const status: SelectionStatus =
     statusRaw === 'recommend' || statusRaw === 'clarify' || statusRaw === 'abstain' ? statusRaw : 'abstain'
 
-  const skuId = typeof parsed.sku_id === 'string' ? parsed.sku_id.trim() : ''
+  const candidateSkuIds = sanitizeSkuIds(parsed.sku_ids, parsed.sku_id)
+  const validSkuIds = candidateSkuIds.filter((id) => validIds.includes(id)).slice(0, MAX_BUNDLE_SKUS)
   const chatReply = typeof parsed.chat_reply === 'string' ? parsed.chat_reply.trim() : ''
   const missing = typeof parsed.missing === 'string' ? parsed.missing.trim() : ''
   const quickReplies = status === 'clarify' ? sanitizeQuickReplies(parsed.quick_replies) : []
 
   // 声称 recommend 但 sku_id 不在候选里 = 幻觉。这里先降级为 abstain，
   // 真正的拦截在 verifyRecommendation 里再做一次（双保险）。
-  if (status === 'recommend' && (!skuId || !validIds.includes(skuId))) {
+  if (status === 'recommend' && validSkuIds.length === 0) {
     return {
       status: 'abstain',
       skuId: null,
+      skuIds: [],
       chatReply: chatReply || fallback.chatReply,
       missing: missing || '模型给出的 sku_id 不在候选范围内',
       quick_replies: [],
@@ -271,7 +333,8 @@ export function normalizeOutcome(raw: string, validIds: string[]): SelectionOutc
 
   return {
     status,
-    skuId: status === 'recommend' ? skuId : null,
+    skuId: status === 'recommend' ? (validSkuIds[0] ?? null) : null,
+    skuIds: status === 'recommend' ? validSkuIds : [],
     chatReply: chatReply || fallback.chatReply,
     missing,
     quick_replies: quickReplies,

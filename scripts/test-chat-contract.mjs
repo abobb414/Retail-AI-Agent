@@ -13,7 +13,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { wrapUntrusted } from '../frontend/server/utils/wrapUntrusted.ts'
-import { buildCandidateXml, normalizeOutcome, sanitizeQuickReplies, SYSTEM_RULES } from '../frontend/server/utils/llmSelect.ts'
+import {
+  buildCandidateXml,
+  formatFriendlyLlmError,
+  normalizeOutcome,
+  sanitizeQuickReplies,
+  sanitizeSkuIds,
+  SYSTEM_RULES,
+} from '../frontend/server/utils/llmSelect.ts'
 import { verifySelection } from '../frontend/server/utils/verifyRecommendation.ts'
 import { cacheHitRate } from '../frontend/server/utils/pipelineMetrics.ts'
 
@@ -260,6 +267,85 @@ test('quick_replies 非法输入或缺失时兜底为空数组', () => {
   )
   assert.equal(nonClarify.status, 'recommend')
   assert.deepEqual(nonClarify.quick_replies, [])
+})
+
+// ───────────────────────── 多件套装 sku_ids ─────────────────────────
+
+test('多件套装 sku_ids 正常解析，去重、过滤空值并截断至最多 3 个', () => {
+  const cleaned = sanitizeSkuIds(['  sku-1 ', '', null, 'sku-2', 'sku-1', 'sku-3', 'sku-4', 123])
+  assert.deepEqual(cleaned, ['sku-1', 'sku-2', 'sku-3'])
+
+  const outcome = normalizeOutcome(
+    JSON.stringify({
+      status: 'recommend',
+      sku_id: 'sku-1',
+      sku_ids: ['sku-1', 'sku-2', 'sku-3', 'sku-4'],
+      chat_reply: '给你配了一套三层户外穿搭：外层防风、中层保暖、下装耐磨。',
+    }),
+    ['sku-1', 'sku-2', 'sku-3', 'sku-4'],
+  )
+
+  assert.equal(outcome.status, 'recommend')
+  assert.equal(outcome.skuId, 'sku-1')
+  assert.deepEqual(outcome.skuIds, ['sku-1', 'sku-2', 'sku-3'])
+})
+
+test('多件套装 sku_ids 混入幻觉货号时过滤非法项，全非法则降级 abstain', () => {
+  const partial = normalizeOutcome(
+    JSON.stringify({
+      status: 'recommend',
+      sku_id: 'FAKE-0',
+      sku_ids: ['FAKE-0', 'sku-2', 'sku-3'],
+      chat_reply: '这套很适合户外徒步。',
+    }),
+    ['sku-1', 'sku-2', 'sku-3'],
+  )
+
+  assert.equal(partial.status, 'recommend')
+  assert.equal(partial.skuId, 'sku-2')
+  assert.deepEqual(partial.skuIds, ['sku-2', 'sku-3'])
+
+  const allFake = normalizeOutcome(
+    JSON.stringify({
+      status: 'recommend',
+      sku_ids: ['FAKE-1', 'FAKE-2'],
+      chat_reply: '随便配的',
+    }),
+    ['sku-1', 'sku-2'],
+  )
+
+  assert.equal(allFake.status, 'abstain')
+  assert.equal(allFake.skuId, null)
+  assert.deepEqual(allFake.skuIds, [])
+})
+
+test('单品推荐仅给 sku_id 时自动回填 skuIds 为单元素数组保持兼容', () => {
+  const outcome = normalizeOutcome(
+    JSON.stringify({ status: 'recommend', sku_id: 'sku-1', chat_reply: '这款够用' }),
+    ['sku-1'],
+  )
+
+  assert.equal(outcome.status, 'recommend')
+  assert.equal(outcome.skuId, 'sku-1')
+  assert.deepEqual(outcome.skuIds, ['sku-1'])
+})
+
+// ───────────────────────── 上游模型异常友好化 ─────────────────────────
+
+test('上游 LLM 402 / Insufficient Balance / 429 / 超时 / 5xx 错误脱敏不泄露原始 JSON', () => {
+  const cases = [
+    new Error('deepseek-chat 返回 HTTP 402：{"error":{"message":"Insufficient Balance","type":"unknown_error","code":"invalid_request_error"}}'),
+    new Error('deepseek-chat 返回 HTTP 429：{"error":{"message":"Rate limit exceeded","code":"rate_limit_exceeded"}}'),
+    new Error('The operation was aborted due to timeout'),
+    new Error('deepseek-chat 返回 HTTP 503：{"error":{"message":"Service Unavailable"}}'),
+  ]
+
+  for (const err of cases) {
+    const friendly = formatFriendlyLlmError(err)
+    assert.ok(friendly.length > 0, '必须返回非空中文提示')
+    assert.ok(!friendly.includes('{') && !friendly.includes('}'), `不得泄露 JSON：${friendly}`)
+    assert.ok(!/402|429|503|Insufficient Balance|Rate limit|deepseek/i.test(friendly), `不得泄露原始状态码或上游细节：${friendly}`)
+  }
 })
 
 // ───────────────────────── 埋点口径 ─────────────────────────

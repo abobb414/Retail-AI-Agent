@@ -191,6 +191,8 @@ type ChatPayload = {
    * 它只作为筛选参数参与约束计算，绝不充当商品数据源。
    */
   ambient?: AmbientInput | null;
+  /** 本会话已展示过的 SKU ID 列表，用于多轮去重（最多 50 个）。 */
+  excluded_sku_ids?: string[];
 };
 
 type AmbientInput = {
@@ -288,6 +290,8 @@ const VECTOR_TOP_K = 40;
 const LEXICAL_TOP_K = 120;
 /** 注入给模型 / 返回给前端的候选上限。超过 12 条只会稀释模型注意力。 */
 const MAX_CANDIDATES = 12;
+/** 单次请求允许排除的已展示 SKU 上限。 */
+const MAX_EXCLUDED_SKU_IDS = 50;
 /** RRF 的平滑常数，业界默认 60。 */
 const RRF_K = 60;
 
@@ -436,7 +440,12 @@ async function handleCandidates(request: Request, env: Env): Promise<Response> {
   const startedAt = Date.now();
   const constraints = resolveSceneConstraints(payload.message, payload.ambient);
   const profile = detectRequestProfile(payload.message);
-  const products = await retrieveProductsForMessage(env, payload.message, payload.ambient);
+  const products = await retrieveProductsForMessage(
+    env,
+    payload.message,
+    payload.ambient,
+    payload.excluded_sku_ids,
+  );
   const retrievalMs = Date.now() - startedAt;
 
   const candidates = products.slice(0, MAX_CANDIDATES).map((product) => ({
@@ -590,7 +599,31 @@ function validateChatPayload(payload: unknown): ChatPayload {
   return {
     message: message.trim(),
     ambient: validateAmbient((payload as Partial<ChatPayload>).ambient),
+    excluded_sku_ids: validateExcludedSkuIds((payload as Partial<ChatPayload>).excluded_sku_ids),
   };
+}
+
+/**
+ * 会话已展示 SKU 排除列表（可选）：非数组或非法元素安全忽略，去重并限制上限。
+ */
+function validateExcludedSkuIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const ids: string[] = [];
+
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    ids.push(trimmed);
+    if (ids.length >= MAX_EXCLUDED_SKU_IDS) break;
+  }
+
+  return ids;
 }
 
 /**
@@ -949,6 +982,7 @@ export async function retrieveProductsForMessage(
   env: Env,
   message: string,
   ambient?: AmbientConstraintInput | null,
+  excludedSkuIds?: string[],
 ): Promise<ProductContext[]> {
   const profile = detectRequestProfile(message);
   // 实时背景只补用户没说的那部分，且必须与「约束摘要」用同一份结果
@@ -975,8 +1009,12 @@ export async function retrieveProductsForMessage(
     { products: semantic, weight: 1.1 },
   ]);
 
+  const sanitizedExcluded = validateExcludedSkuIds(excludedSkuIds);
+  const excludedSet = sanitizedExcluded.length > 0 ? new Set(sanitizedExcluded) : null;
+
   const gatekept = fused
     .filter((product) => product.price > 0)
+    .filter((product) => !excludedSet || !excludedSet.has(product.id))
     .filter((product) => productMatchesRequest(product, profile));
 
   const constrained = applySceneConstraints(gatekept, constraints);
@@ -985,7 +1023,20 @@ export async function retrieveProductsForMessage(
     applyQualityBoost(product);
   }
 
-  const sorted = constrained.sort((left, right) => right.rank_score - left.rank_score);
+  const prioritizeVerified =
+    hasSceneConstraints(constraints) &&
+    constrained.some((product) => product.constraint_status === "verified");
+
+  const sorted = constrained.sort((left, right) => {
+    if (prioritizeVerified) {
+      const leftTier = left.constraint_status === "verified" ? 0 : 1;
+      const rightTier = right.constraint_status === "verified" ? 0 : 1;
+      if (leftTier !== rightTier) {
+        return leftTier - rightTier;
+      }
+    }
+    return right.rank_score - left.rank_score;
+  });
   const requestedBrands = profile.brands?.length ? profile.brands : (profile.brand ? [profile.brand] : []);
   return diversifyByBrand(sorted, MAX_CANDIDATES, requestedBrands.length > 0 ? MAX_CANDIDATES : 4);
 }
