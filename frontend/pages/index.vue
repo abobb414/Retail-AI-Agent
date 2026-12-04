@@ -19,7 +19,7 @@
       <button
         v-if="messages.length > 1"
         type="button"
-        class="new-chat-button ui-meta inline-flex items-center gap-2 rounded-full px-4 py-2 font-medium text-slate-500 transition hover:-translate-y-0.5 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
+        class="new-chat-button ui-meta inline-flex h-9 items-center gap-1.5 rounded-full px-4 font-medium text-slate-500 transition hover:-translate-y-0.5 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-50"
         :disabled="isStreaming"
         @click="resetChat"
       >
@@ -38,8 +38,9 @@
         </div>
 
         <footer class="shell-footer px-4 py-4 sm:px-6 sm:py-6 entrance-footer">
-          <div class="mx-auto w-full max-w-4xl">
-            <div v-if="messages.length === 1" class="mb-3 space-y-2.5">
+          <!-- 与消息列同宽同内边距：胶囊、输入框左边缘与头像列严格对齐 -->
+          <div class="w-full">
+            <div v-if="messages.length === 1" class="mb-3 space-y-2">
               <!-- 垂类样板间切换 + 在售范围提示 -->
               <div class="showcase-bar flex flex-wrap items-center justify-between gap-2">
                 <div class="inline-flex flex-wrap items-center gap-2" role="tablist" aria-label="导购专场切换">
@@ -49,10 +50,10 @@
                     type="button"
                     role="tab"
                     :aria-selected="activeShowcaseId === item.id"
-                    class="showcase-tab ui-meta rounded-full px-4 py-2 font-medium transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50"
+                    class="showcase-tab ui-meta inline-flex h-9 items-center rounded-full px-4 font-medium transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50"
                     :class="activeShowcaseId === item.id
                       ? 'showcase-tab-active'
-                      : 'border border-white/70 bg-white/65 text-slate-500 shadow-[0_12px_28px_rgba(130,145,160,0.10)] hover:bg-white/85 hover:text-slate-700'"
+                      : 'pill-surface text-slate-500 hover:text-slate-700'"
                     :disabled="isStreaming"
                     @click="selectShowcase(item.id)"
                   >
@@ -70,7 +71,7 @@
                   v-for="(prompt, i) in quickPrompts"
                   :key="`${activeShowcaseId}-${prompt.text}`"
                   type="button"
-                  class="quick-prompt ui-meta rounded-full border border-white/70 bg-white/65 px-4 py-2 font-medium text-slate-600 shadow-[0_12px_28px_rgba(130,145,160,0.10)] transition hover:-translate-y-0.5 hover:bg-white/85 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-50 entrance-prompt"
+                  class="quick-prompt pill-surface ui-meta inline-flex h-9 items-center rounded-full px-4 font-medium text-slate-600 transition hover:-translate-y-0.5 hover:text-slate-800 disabled:cursor-not-allowed disabled:opacity-50 entrance-prompt"
                   :class="{ 'entrance-prompt-visible': entranceActive }"
                   :style="{ '--prompt-delay': `${0.34 + i * 0.06}s` }"
                   :disabled="isStreaming"
@@ -248,15 +249,32 @@ onMounted(() => {
   margin-top: 4px;
 }
 
+.pill-surface {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(250, 248, 245, 0.72));
+  border: 1px solid rgba(255, 255, 255, 0.76);
+  box-shadow:
+    0 10px 24px rgba(130, 145, 160, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.pill-surface:hover:not(:disabled) {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 252, 250, 0.86));
+  box-shadow:
+    0 12px 26px rgba(130, 145, 160, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
 .showcase-tab {
   backdrop-filter: blur(18px);
 }
 
 .showcase-tab-active {
-  background: linear-gradient(180deg, rgba(238, 250, 243, 0.96), rgba(226, 245, 235, 0.9));
-  border: 1px solid rgba(196, 228, 212, 0.95);
-  box-shadow: 0 12px 28px rgba(130, 145, 160, 0.10);
-  color: #2f5e4b;
+  background: linear-gradient(180deg, rgba(242, 253, 247, 0.96), rgba(218, 243, 230, 0.86));
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 10px 24px rgba(126, 164, 148, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+  color: #265947;
 }
 
 .quick-prompt {
@@ -264,9 +282,11 @@ onMounted(() => {
 }
 
 .new-chat-button {
-  background: rgba(255, 255, 255, 0.58);
-  border: 1px solid rgba(255, 255, 255, 0.68);
-  box-shadow: 0 14px 30px rgba(148, 163, 184, 0.12);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(250, 248, 245, 0.65));
+  border: 1px solid rgba(255, 255, 255, 0.74);
+  box-shadow:
+    0 12px 26px rgba(148, 163, 184, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 /* ── Entrance animation ────────────────────────────── */

@@ -360,17 +360,12 @@ onMounted(scrollToBottom)
  * 不是营销卖点，也不该让人以为商品数据来自外部。
  */
 .ambient-note {
-  margin: 0.6rem 0 0;
-  /* 与气泡内正文（1px border + px-4）左边缘严格对齐 */
-  padding-left: calc(1rem + 1px);
+  margin: 0.15rem 0 0;
+  /* 胶囊、注脚、卡片、气泡统一贴齐消息列左边缘，不再各自缩进 */
+  padding-left: 0;
   color: rgba(71, 85, 105, 0.68);
   font-size: 0.78rem;
   line-height: 1.5;
-}
-
-.message-stack.has-recommendation .ambient-note {
-  /* 有推荐卡片时，与卡片内「查看官网」及「换一款看看」左边缘对齐 */
-  padding-left: calc(1.25rem + 1px);
 }
 
 .ambient-note::before {
@@ -382,7 +377,7 @@ onMounted(scrollToBottom)
 .recommendation-list {
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
+  gap: 0.75rem;
   width: 100%;
 }
 
@@ -394,31 +389,34 @@ onMounted(scrollToBottom)
 }
 
 .swap-actions {
-  margin-top: 0.15rem;
-  /* 与推荐卡片内（1px border + px-5）的「查看官网」按钮左边缘严格对齐 */
-  padding-left: calc(1.25rem + 1px);
+  margin-top: 0.1rem;
 }
 
+/* 与首页样板间/示例胶囊同一套规格：高 36px、左右 16px、同款圆润白釉面 */
 .quick-reply-chip {
   align-items: center;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.9), rgba(248, 252, 250, 0.8));
-  border: 1px solid rgba(215, 232, 223, 0.78);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(250, 248, 245, 0.72));
+  border: 1px solid rgba(255, 255, 255, 0.76);
   border-radius: 9999px;
-  box-shadow: 0 6px 16px rgba(140, 156, 176, 0.08);
+  box-shadow:
+    0 10px 24px rgba(130, 145, 160, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
   color: #475569;
   cursor: pointer;
   display: inline-flex;
   font-weight: 500;
-  line-height: inherit;
-  padding: 0.5rem 1rem;
-  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+  height: 2.25rem;
+  line-height: 1;
+  padding: 0 1rem;
+  transition: background 0.18s ease, color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
 }
 
 .quick-reply-chip:hover:not(:disabled) {
-  background: linear-gradient(180deg, rgba(238, 250, 243, 0.96), rgba(226, 245, 235, 0.9));
-  border-color: rgba(196, 228, 212, 0.95);
-  box-shadow: 0 8px 18px rgba(140, 156, 176, 0.1);
-  color: #2f5e4b;
+  background: linear-gradient(180deg, rgba(242, 253, 247, 0.96), rgba(218, 243, 230, 0.86));
+  box-shadow:
+    0 12px 26px rgba(126, 164, 148, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  color: #265947;
   transform: translateY(-1px);
 }
 
