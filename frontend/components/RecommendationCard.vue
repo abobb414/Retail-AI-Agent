@@ -446,7 +446,8 @@ watch(() => props.recommendation.image, () => {
   border: 1px solid rgba(255, 255, 255, 0.85);
   border-radius: 14px;
   box-shadow:
-    0 4px 12px rgba(140, 152, 168, 0.07),
+    0 8px 18px rgba(130, 145, 160, 0.14),
+    0 1px 3px rgba(130, 145, 160, 0.06),
     inset 0 1px 0 rgba(255, 255, 255, 0.92);
   min-width: 0;
   padding: 0.55rem 0.8rem;
