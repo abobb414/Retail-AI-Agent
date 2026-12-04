@@ -82,9 +82,18 @@
         </a>
       </div>
 
-      <!-- 已核实参数：一行紧凑键值，替代原来压在图上的白字小胶囊 -->
-      <div v-if="specRows.length" class="spec-grid" :class="specRows.length >= 3 ? 'grid-cols-3' : specRows.length === 2 ? 'grid-cols-2' : 'grid-cols-1'">
-        <div v-for="(spec, idx) in specRows" :key="`${spec.label}-${idx}`" class="spec-cell">
+      <!-- 已核实参数：2–3 项均分铺排，仅 1 项时按内容自适应宽度不硬拉满行 -->
+      <div
+        v-if="specRows.length"
+        class="spec-grid"
+        :class="specRows.length >= 3 ? 'grid grid-cols-3' : specRows.length === 2 ? 'grid grid-cols-2' : 'flex flex-wrap'"
+      >
+        <div
+          v-for="(spec, idx) in specRows"
+          :key="`${spec.label}-${idx}`"
+          class="spec-cell"
+          :class="specRows.length === 1 ? 'spec-cell--single' : ''"
+        >
           <p class="spec-label">{{ spec.label || '参数' }}</p>
           <p class="spec-value">{{ spec.value }}</p>
         </div>
@@ -437,7 +446,6 @@ watch(() => props.recommendation.image, () => {
 
 /* 参数格：与气泡同款暖白釉面微立体小卡，去掉冷灰边框和表格竖线 */
 .spec-grid {
-  display: grid;
   gap: 0.5rem;
 }
 
@@ -451,6 +459,11 @@ watch(() => props.recommendation.image, () => {
     inset 0 1px 0 rgba(255, 255, 255, 0.92);
   min-width: 0;
   padding: 0.55rem 0.8rem;
+}
+
+.spec-cell--single {
+  max-width: 100%;
+  min-width: 7.5rem;
 }
 
 .spec-label {
