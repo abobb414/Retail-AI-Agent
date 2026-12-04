@@ -275,8 +275,12 @@ onMounted(scrollToBottom)
 }
 
 .user-bubble {
-  background: linear-gradient(180deg, rgba(234, 250, 241, 0.96), rgba(219, 243, 231, 0.88));
-  border: 1px solid rgba(206, 235, 222, 0.92);
+  background: linear-gradient(180deg, rgba(243, 253, 247, 0.95), rgba(217, 243, 229, 0.82));
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow:
+    0 16px 36px rgba(126, 164, 148, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 2px rgba(132, 192, 164, 0.12);
 }
 
 .ai-avatar {
@@ -287,10 +291,12 @@ onMounted(scrollToBottom)
 }
 
 .user-avatar {
-  background: linear-gradient(180deg, rgba(232, 250, 240, 0.98), rgba(214, 241, 228, 0.92));
-  border: 1px solid rgba(208, 235, 223, 0.92);
+  background: linear-gradient(180deg, rgba(242, 252, 246, 0.96), rgba(214, 241, 228, 0.86));
+  border: 1px solid rgba(255, 255, 255, 0.72);
   border-radius: 9999px;
-  box-shadow: 0 10px 26px rgba(148, 163, 184, 0.14);
+  box-shadow:
+    0 10px 26px rgba(126, 164, 148, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
 }
 
 /* 头像：单色线稿走 CSS mask，颜色由 CSS 给（不把黑色原封不动贴上去） */
