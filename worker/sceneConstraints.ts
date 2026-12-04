@@ -136,13 +136,14 @@ export function parseSceneConstraints(message: string): SceneConstraints {
   }
 
   // ── 容量 / 噪音 / 承重 / 屏幕 / 存储 ────────────────────
-  const ml = text.match(/(\d{2,5})\s*(?:ml|毫升)/i)
-  if (ml) {
+  // 「300ml 以内/以下」表达的是上限，不要当成最低容量下限。
+  const ml = text.match(/(\d{2,5})\s*(?:ml|毫升)(?!以内|以下|不超)/i)
+  if (ml && !/(?:不超过|不超|小于|低于)\d{2,5}\s*(?:ml|毫升)/i.test(text)) {
     constraints.minCapacity = { key: 'capacity_ml', value: Number(ml[1]) }
     constraints.evidence.push(ml[0])
   } else {
     const litres = text.match(/(\d{1,4}(?:\.\d)?)\s*(?:l|升|公斤|kg)(?:以上|起|\+)?/i)
-    if (litres && /洗衣|冰箱|冷柜|容量|容积|升/.test(text)) {
+    if (litres && /洗衣|冰箱|冷柜|容量|容积|升/.test(text) && !/(?:以内|以下|不超)/.test(text.slice((litres.index ?? 0) + litres[0].length, (litres.index ?? 0) + litres[0].length + 4))) {
       constraints.minCapacity = { key: 'capacity_l_or_kg', value: Number(litres[1]) }
       constraints.evidence.push(litres[0])
     }
@@ -165,16 +166,21 @@ export function parseSceneConstraints(message: string): SceneConstraints {
     constraints.evidence.push(load[0])
   }
 
-  const screen = text.match(/(\d{2}(?:\.\d)?)\s*(?:寸|英寸|吋)/)
-  if (screen) {
+  // 「14 寸以内 / 13 寸以下」要的是小屏上限，不要反过来当成 >=14 寸。
+  const screen = text.match(/(\d{2}(?:\.\d)?)\s*(?:寸|英寸|吋)(?!以内|以下|小屏|不超)/)
+  if (screen && !/(?:不超过|不超|小于|低于)\d{2}(?:\.\d)?\s*(?:寸|英寸|吋)/.test(text)) {
     constraints.minScreenInch = Number(screen[1])
     constraints.evidence.push(screen[0])
   }
 
-  const storage = text.match(/(\d{2,5})\s*(?:gb|g)\s*(?:以上|起|\+)?/i)
-  if (storage && /存储|内存|硬盘|容量|手机|平板|电脑/.test(text)) {
-    constraints.minStorageGb = Number(storage[1])
-    constraints.evidence.push(storage[0])
+  const storage = text.match(/(\d{1,5})\s*(tb|gb|g)\s*(?:以上|起|\+)?/i)
+  if (storage && /存储|内存|硬盘|容量|手机|平板|电脑|笔记本|轻薄本|办公本|游戏本/.test(text)) {
+    const unit = storage[2].toLowerCase()
+    const valueGb = unit === 'tb' ? Number(storage[1]) * 1024 : Number(storage[1])
+    if (valueGb >= 32) {
+      constraints.minStorageGb = valueGb
+      constraints.evidence.push(storage[0])
+    }
   }
 
   // ── 布尔 / 能效 ─────────────────────────────────────────

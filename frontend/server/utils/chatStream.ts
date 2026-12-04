@@ -72,16 +72,28 @@ export function emitStage(event: H3Event, stage: string, extra: Record<string, u
   writeEvent(event, 'stage', { stage, label: STAGE_LABELS[stage] ?? stage, ...extra })
 }
 
+/** 单次请求最多保留的对话条数与单条最大字符数：温和截断，防超长上下文烧 token。 */
+const MAX_MESSAGES = 20
+const MAX_MESSAGE_CHARS = 2000
+
 /** 客户端传什么都可能：丢掉结构不对的条目，别让一条脏数据把整个接口打成 500。 */
 export function sanitizeMessages(raw: unknown): IncomingMessage[] {
   if (!Array.isArray(raw)) {
     return []
   }
 
-  return raw.filter(
-    (message): message is IncomingMessage =>
-      (message?.role === 'user' || message?.role === 'assistant') && typeof message.content === 'string',
-  )
+  return raw
+    .filter(
+      (message): message is IncomingMessage =>
+        (message?.role === 'user' || message?.role === 'assistant') && typeof message.content === 'string',
+    )
+    .slice(-MAX_MESSAGES)
+    .map((message) => ({
+      role: message.role,
+      content: message.content.length > MAX_MESSAGE_CHARS
+        ? message.content.slice(0, MAX_MESSAGE_CHARS)
+        : message.content,
+    }))
 }
 
 export function getLatestUserText(messages: IncomingMessage[]) {
@@ -124,10 +136,10 @@ function normalizeIntentText(message: string) {
 
 function isStandaloneProductRequest(message: string) {
   const text = normalizeIntentText(message)
-  const hasKind = /服饰|服装|数码|手机|平板|电脑|显示器|耳机|手机壳|电器|空调|冰箱|洗衣机|厨房电器|家具|沙发|床|桌|椅|收纳|家居用品|床品|餐具|香薰|个护|护手霜|护肤|食品|零食|宠物|母婴|文具|办公|灯|照明|玩具|围巾|口罩|太阳镜/.test(text)
+  const hasKind = /服饰|服装|外套|冲锋衣|羽绒服|跑鞋|运动鞋|鞋|裤|数码|手机|平板|电脑|轻薄本|办公本|游戏本|笔记本|显示器|耳机|键盘|鼠标|键鼠|手机壳|电器|空调|冰箱|洗衣机|厨房电器|家具|沙发|床|桌|椅|收纳|家居用品|家居日用|保温杯|水杯|茶杯|床品|餐具|香薰|个护|护手霜|护肤|食品|零食|宠物|母婴|文具|办公|灯|照明|玩具|围巾|口罩|太阳镜/.test(text)
   const hasReference = /这个|它|上面|刚才|同款|类似/.test(text)
-  const hasTargetedShoppingCue = /(?:想要|买)(?:(?:一|个|套|台|把|张|件|双|款|块|副|部|条|只)\s*)?(?:服饰|服装|数码|手机|平板|电脑|显示器|耳机|手机壳|电器|空调|冰箱|洗衣机|厨房电器|家具|沙发|床|桌|椅|收纳|家居用品|床品|餐具|香薰|个护|护手霜|护肤|食品|零食|宠物|母婴|文具|办公|灯|照明|玩具|围巾|口罩|太阳镜)/.test(text)
-  const hasStandaloneCue = /推荐|想买|想找|需要|有没有|给我|购买|选购|预算|价格|价位|不超过|不高于|元|块|人民币|rmb|cny/.test(text) || hasTargetedShoppingCue
+  const hasTargetedShoppingCue = /(?:想要|买)(?:(?:一|个|套|台|把|张|件|双|款|块|副|部|条|只)\s*)?(?:服饰|服装|外套|冲锋衣|羽绒服|跑鞋|运动鞋|鞋|裤|数码|手机|平板|电脑|轻薄本|办公本|游戏本|笔记本|显示器|耳机|键盘|鼠标|键鼠|手机壳|电器|空调|冰箱|洗衣机|厨房电器|家具|沙发|床|桌|椅|收纳|家居用品|家居日用|保温杯|水杯|茶杯|床品|餐具|香薰|个护|护手霜|护肤|食品|零食|宠物|母婴|文具|办公|灯|照明|玩具|围巾|口罩|太阳镜)/.test(text)
+  const hasStandaloneCue = /推荐|想买|想找|需要|有没有|给我|购买|选购|看看|看下|换看|逛逛|放宽|不限|去掉预算|预算|价格|价位|不超过|不高于|元|块|人民币|rmb|cny/.test(text) || hasTargetedShoppingCue
 
   return hasKind && !hasReference && hasStandaloneCue
 }

@@ -38,6 +38,10 @@ export default defineNuxtConfig({
     workerChatUrl: process.env.WORKER_CHAT_URL || '',
     // 可选：把 Worker 域名固定到这个 IP，绕开国内 DNS 解析问题（留空则正常解析）。
     workerResolveIp: process.env.WORKER_RESOLVE_IP || '',
+    // 可选：Worker 鉴权口令。留空则不带头；与 Worker 侧 WORKER_API_TOKEN 一致即可开启鉴权。
+    workerApiToken: process.env.WORKER_API_TOKEN || '',
+    // 温和的单 IP 频控（每分钟最大请求数，默认 20；设 0 可关闭）。
+    chatRateLimitPerMin: Number(process.env.CHAT_RATE_LIMIT_PER_MIN ?? 20),
   },
   app: {
     head: {

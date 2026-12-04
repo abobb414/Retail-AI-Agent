@@ -67,7 +67,7 @@ const DEPARTMENT_LABELS: Record<string, string> = {
 const STORE_CATEGORY_CHIPS: Array<{ department: string; label: string }> = [
   { department: 'apparel', label: '看看户外外套/跑鞋' },
   { department: 'furniture', label: '看看办公椅/沙发' },
-  { department: 'digital', label: '看看耳机/显示器' },
+  { department: 'digital', label: '看看耳机/笔记本' },
   { department: 'home_goods', label: '看看保温杯/家居日用' },
 ]
 
@@ -198,6 +198,19 @@ export function buildEmptyCatalogFallback(input: EmptyFallbackInput): FallbackRe
           priceRange,
           input.query,
         ),
+      }
+    }
+
+    // 探测确认店内有该品类，但商品暂未记录标价（price=0），导致无法按预算硬筛
+    if (input.relaxedCandidates.length > 0) {
+      const body = input.profile?.budget
+        ? `店里目前有在售${shortLabel}，但暂未记录官网实时标价，没法直接按预算筛选。要不要先去掉预算看看店里的${shortLabel}？`
+        : `店里目前有在售${shortLabel}，但刚才的组合条件太细没有完全命中的款。要不要先放宽条件看看店里的${shortLabel}？`
+
+      return {
+        status: 'abstain',
+        text: `${weatherPrefix}${body}`,
+        quickReplies: [trimChip(`看看店内在售${shortLabel}`), ...pickStoreCategoryChips(input.profile?.department, 2)],
       }
     }
 

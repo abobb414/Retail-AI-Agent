@@ -88,14 +88,23 @@ export function resolveWorkerBaseUrl(config: Record<string, unknown>): string {
   return chatUrl.replace(/\/api\/chat\/?$/, '').replace(/\/$/, '')
 }
 
-async function postJson(url: string, body: unknown, timeoutMs: number): Promise<unknown> {
+async function postJson(
+  url: string,
+  body: unknown,
+  timeoutMs: number,
+  workerApiToken = '',
+): Promise<unknown> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  if (workerApiToken) {
+    headers['x-worker-token'] = workerApiToken
+  }
 
   try {
     const response = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers,
       body: JSON.stringify(body),
       signal: controller.signal,
     })
@@ -137,10 +146,12 @@ export async function fetchCandidates(
   }
 
   try {
+    const workerApiToken = String(config.workerApiToken || process.env.WORKER_API_TOKEN || '').trim()
     const payload = (await postJson(
       `${base}/api/candidates`,
       requestBody,
       timeoutMs,
+      workerApiToken,
     )) as CandidatesPayload
 
     if (!payload || !Array.isArray(payload.candidates)) {
@@ -170,7 +181,8 @@ export async function fetchProductsByIds(
   }
 
   try {
-    const payload = (await postJson(`${base}/api/products/by-ids`, { ids }, timeoutMs)) as CatalogLookup
+    const workerApiToken = String(config.workerApiToken || process.env.WORKER_API_TOKEN || '').trim()
+    const payload = (await postJson(`${base}/api/products/by-ids`, { ids }, timeoutMs, workerApiToken)) as CatalogLookup
 
     if (!payload || !Array.isArray(payload.products)) {
       return { payload: null, error: '商品回读返回结构不合法', latencyMs: Date.now() - startedAt }

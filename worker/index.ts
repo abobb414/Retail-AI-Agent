@@ -40,6 +40,8 @@ export interface Env {
   PRODUCT_IMAGES?: R2Bucket;
   /** 商品入库口令（wrangler secret put INGEST_TOKEN）。未配置则入库接口整体关闭。 */
   INGEST_TOKEN?: string;
+  /** 可选：检索接口鉴权口令（wrangler secret put WORKER_API_TOKEN）。未配置时默认放行，避免误杀现有调用。 */
+  WORKER_API_TOKEN?: string;
 }
 
 import {
@@ -322,6 +324,14 @@ export default {
     const url = new URL(request.url);
 
     try {
+      if (
+        url.pathname === "/api/chat" ||
+        url.pathname === "/api/candidates" ||
+        url.pathname === "/api/products/by-ids"
+      ) {
+        assertWorkerApiAuth(request, env);
+      }
+
       if (url.pathname === "/api/chat") {
         return await handleChat(request, env);
       }
@@ -2067,10 +2077,23 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/** 可选鉴权：只有配置了 WORKER_API_TOKEN 才校验，未配置时默认放行。 */
+function assertWorkerApiAuth(request: Request, env: Env): void {
+  const expected = env.WORKER_API_TOKEN?.trim();
+  if (!expected) {
+    return;
+  }
+
+  const provided = request.headers.get("x-worker-token") ?? "";
+  if (!timingSafeEqual(provided, expected)) {
+    throw new HttpError(401, "Unauthorized worker request.");
+  }
+}
+
 function corsHeaders(): HeadersInit {
   return {
     "access-control-allow-origin": "*",
     "access-control-allow-methods": "POST, OPTIONS",
-    "access-control-allow-headers": "content-type",
+    "access-control-allow-headers": "content-type, x-worker-token",
   };
 }

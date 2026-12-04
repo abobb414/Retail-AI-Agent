@@ -48,10 +48,10 @@ export const DEPARTMENT_LABELS: Record<Department, string> = {
 const PRODUCT_TYPE_ALIASES: Array<{ type: string; department: Department; aliases: string[] }> = [
   { type: "phone", department: "digital", aliases: ["手机", "智能手机", "iphone", "smartphone"] },
   { type: "tablet", department: "digital", aliases: ["平板", "平板电脑", "ipad", "tablet"] },
-  { type: "computer", department: "digital", aliases: ["笔记本", "电脑", "macbook", "laptop"] },
+  { type: "computer", department: "digital", aliases: ["笔记本电脑", "轻薄办公本", "轻薄本", "办公本", "游戏本", "超极本", "笔记本", "电脑", "台式机", "一体机", "工作站", "macbook", "matebook", "thinkpad", "laptop"] },
   { type: "monitor", department: "digital", aliases: ["显示器", "monitor"] },
   { type: "audio", department: "digital", aliases: ["耳机", "耳塞", "音箱", "音响", "buds", "headphone", "speaker"] },
-  { type: "television", department: "digital", aliases: ["电视", "智能电视", "smart tv", "qled", "oled"] },
+  { type: "television", department: "digital", aliases: ["电视", "智能电视", "smart tv", "qled电视", "oled电视", "qled"] },
   { type: "storage_device", department: "digital", aliases: ["存储卡", "内存卡", "固态硬盘", "ssd", "硬盘"] },
   { type: "network_device", department: "digital", aliases: ["路由器", "路由", "mesh"] },
   { type: "smart_display", department: "digital", aliases: ["智能屏", "家庭屏", "智能家庭屏"] },
@@ -67,19 +67,19 @@ const PRODUCT_TYPE_ALIASES: Array<{ type: string; department: Department; aliase
   { type: "cleaning_appliance", department: "appliance", aliases: ["吸尘器", "扫地机", "扫地机器人", "洗地机", "无线吸尘器", "清洁电器", "robot vacuum"] },
   { type: "personal_care", department: "appliance", aliases: ["剃须刀", "电动牙刷", "吹风机", "美容仪"] },
   { type: "shoes", department: "apparel", aliases: ["鞋", "跑步鞋", "跑鞋", "运动鞋", "训练鞋", "徒步鞋", "板鞋", "靴", "拖鞋"] },
-  { type: "tops", department: "apparel", aliases: ["t恤", "短袖", "半袖", "衬衫", "上衣", "背心", "卫衣"] },
+  { type: "tops", department: "apparel", aliases: ["t恤", "短袖", "半袖", "衬衫", "上衣", "背心", "运动背心", "卫衣", "毛衣", "针织衫", "polo衫"] },
   { type: "pants", department: "apparel", aliases: ["裤", "裤子", "运动裤", "长裤", "短裤", "牛仔裤"] },
-  { type: "outerwear", department: "apparel", aliases: ["外套", "夹克", "冲锋衣", "硬壳", "软壳", "软壳衣", "羽绒服", "抓绒衣", "抓绒", "风衣", "防风衣", "防晒衣"] },
+  { type: "outerwear", department: "apparel", aliases: ["外套", "夹克", "冲锋衣", "冲锋外套", "硬壳", "软壳", "软壳衣", "羽绒服", "棉服", "大衣", "抓绒衣", "抓绒", "风衣", "防风衣", "防晒衣"] },
   { type: "dress", department: "apparel", aliases: ["裙子", "连衣裙", "半身裙"] },
   { type: "underwear", department: "apparel", aliases: ["内衣", "内裤", "文胸", "睡衣"] },
   { type: "apparel_accessory", department: "apparel", aliases: ["配件", "围巾", "口罩", "太阳镜", "眼镜", "帽子", "包袋", "双肩包", "背包", "书包", "登山包", "斜挎包", "托特包", "腰包", "backpack"] },
   { type: "activewear", department: "apparel", aliases: ["瑜伽服", "瑜伽裤", "瑜伽上衣"] },
   { type: "sofa", department: "furniture", aliases: ["沙发", "sofa"] },
   { type: "bed", department: "furniture", aliases: ["床", "床架", "床垫"] },
-  { type: "chair", department: "furniture", aliases: ["椅子", "座椅", "办公椅", "按摩椅", "凳子"] },
-  { type: "table", department: "furniture", aliases: ["桌子", "书桌", "办公桌", "餐桌", "茶几"] },
+  { type: "chair", department: "furniture", aliases: ["人体工学椅", "工学椅", "办公椅", "电脑椅", "电竞椅", "按摩椅", "休闲椅", "餐椅", "椅子", "座椅", "凳子"] },
+  { type: "table", department: "furniture", aliases: ["升降桌", "电脑桌", "学习桌", "办公桌", "书桌", "餐桌", "茶几", "桌子"] },
   { type: "storage", department: "furniture", aliases: ["收纳", "柜子", "衣柜", "置物架", "储物"] },
-  { type: "tableware", department: "home_goods", aliases: ["餐具", "厨具", "咖啡壶", "茶壶", "手冲壶", "保温杯", "焖烧杯", "水杯", "马克杯", "随行杯", "水壶", "碗", "盘", "杯子", "筷子", "锅具"] },
+  { type: "tableware", department: "home_goods", aliases: ["餐具", "厨具", "咖啡壶", "茶壶", "手冲壶", "保温杯", "焖烧杯", "水杯", "茶杯", "马克杯", "随行杯", "水壶", "碗", "盘", "杯子", "筷子", "锅具"] },
   { type: "home_textile", department: "home_goods", aliases: ["床品", "床单", "被套", "四件套", "枕套", "靠垫", "毛巾"] },
   { type: "home_organization", department: "home_goods", aliases: ["衣架", "晾衣架", "家居收纳", "木器护理"] },
   { type: "home_decor", department: "home_goods", aliases: ["香薰", "蜡烛", "花瓶", "装饰", "地毯", "镜子"] },
@@ -178,7 +178,7 @@ const BRAND_ALIASES: BrandAlias[] = [
   { brand: "Dreame", aliases: ["dreame", "追觅"], matchBrands: ["Dreame"] },
   { brand: "Ecovacs", aliases: ["ecovacs", "科沃斯"], matchBrands: ["Ecovacs"] },
   { brand: "Tineco", aliases: ["tineco", "添可"], matchBrands: ["Tineco"] },
-  { brand: "Lenovo", aliases: ["lenovo", "联想", "thinkpad", "小新", "yoga"], matchBrands: ["Lenovo", "联想"] },
+  { brand: "Lenovo", aliases: ["lenovo", "联想", "thinkpad", "小新", "lenovo yoga", "联想yoga"], matchBrands: ["Lenovo", "联想"] },
   { brand: "Dell", aliases: ["dell", "戴尔", "xps"], matchBrands: ["Dell", "戴尔"] },
   { brand: "Logitech", aliases: ["logitech", "罗技", "mx master"], matchBrands: ["Logitech", "罗技"] },
   { brand: "Keychron", aliases: ["keychron"], matchBrands: ["Keychron"] },
@@ -205,17 +205,19 @@ const DEPARTMENT_ALIASES: Array<{ department: Department; aliases: string[] }> =
 ];
 
 export function detectRequestProfile(message: string): RequestProfile {
+  const rawLower = message.toLowerCase();
   const text = normalizeText(message);
   const typeMatch = PRODUCT_TYPE_ALIASES
     .flatMap((entry) => entry.aliases.map((alias) => ({
       entry,
       alias: normalizeText(alias),
+      matched: aliasMatchesMessage(rawLower, text, alias),
       index: text.indexOf(normalizeText(alias)),
     })))
-    .filter(({ alias }) => alias && text.includes(alias))
+    .filter(({ alias, matched }) => Boolean(alias) && matched)
     .sort((left, right) => right.alias.length - left.alias.length || left.index - right.index)[0]?.entry;
   const matchedBrands = BRAND_ALIASES
-    .filter((entry) => entry.aliases.some((alias) => text.includes(normalizeText(alias))))
+    .filter((entry) => entry.aliases.some((alias) => aliasMatchesMessage(rawLower, text, alias)))
     .map((entry) => entry.brand);
   const brandMatch = matchedBrands[0] ?? null;
   const department = typeMatch?.department ?? detectDepartment(text);
@@ -287,6 +289,21 @@ export function normalizeText(value: string) {
   return value.toLowerCase().replace(/\s+/g, "");
 }
 
+/**
+ * 纯英文/数字别名做词边界匹配，避免把 `green` 匹配成 `Gree 格力`、
+ * `large/beige/budget/charger` 匹配成 `GE`、`program` 匹配成 `ROG`；
+ * 中文字符天然算非 ASCII 边界，所以 `GE冰箱`、`ROG幻14` 仍能正常命中。
+ */
+function aliasMatchesMessage(rawLower: string, normalizedText: string, alias: string): boolean {
+  const cleanAlias = alias.trim().toLowerCase();
+  if (!cleanAlias) return false;
+  if (/^[a-z0-9][a-z0-9\s'-]*[a-z0-9]$|^[a-z0-9]$/.test(cleanAlias)) {
+    const escaped = cleanAlias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+    return new RegExp(`(?:^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`, "i").test(rawLower);
+  }
+  return normalizedText.includes(normalizeText(cleanAlias));
+}
+
 function detectDepartment(text: string): Department | null {
   const match = DEPARTMENT_ALIASES
     .flatMap((entry) => entry.aliases.map((alias) => ({ department: entry.department, alias: normalizeText(alias) })))
@@ -316,7 +333,28 @@ function detectGender(text: string): Gender | null {
 
 export function extractBudget(message: string) {
   const normalized = message.replace(/[,，]/g, "");
+  const segments = normalized.split(/[；;。!?！？]/).map((segment) => segment.trim()).filter(Boolean);
+  const lastSegment = segments.at(-1) ?? "";
+  // 用户在最新一轮明确取消预算限制（如「不限预算了」「去掉预算」），不再沿用前几轮的旧预算。
+  if (/(?:不限预算|无预算限制|不要预算|去掉预算|取消预算|放宽预算|没预算限制|预算不限|预算无所谓)/.test(lastSegment) && !/\d{2,6}/.test(lastSegment)) {
+    return null;
+  }
+
   const amountPattern = "(\\d{2,6}(?:\\.\\d+)?)";
+  // 区间预算（如「预算 1000-1500」「800到1200元」）：取上限而非下限，避免把区间内的好货全筛掉。
+  const rangeMatches = [
+    ...normalized.matchAll(
+      new RegExp(
+        `(?:(?:预算|价格|价位|控制在|花费|准备花)\\s*[:：]?\\s*)?${amountPattern}\\s*[-~～到至]\\s*${amountPattern}\\s*(?:元|块|人民币|rmb|cny|左右|上下|以内|以下)?`,
+        "gi",
+      ),
+    ),
+  ].filter((match) => {
+    const full = match[0];
+    const hasCurrencyOrBudgetCue = /(?:预算|价格|价位|控制在|花费|准备花|元|块|人民币|rmb|cny|以内|以下|左右|上下)/i.test(full);
+    const upper = Number(match[2]);
+    return hasCurrencyOrBudgetCue && Number.isFinite(upper) && upper >= 20;
+  });
   const contextualMatches = [
     ...normalized.matchAll(
       new RegExp(
@@ -330,12 +368,13 @@ export function extractBudget(message: string) {
     ...normalized.matchAll(new RegExp(`${amountPattern}\\s*(?:元|块|人民币|rmb|cny|以内|以下|左右|上下)`, "gi")),
   ];
   const conversationalMatches = [
-    ...normalized.matchAll(new RegExp(`(?:如果|要是|提高到|加到|改到)\\s*${amountPattern}\\s*(?:元|块|人民币|rmb|cny)?\\s*(?:能买|也可以|可以|够|行|左右|上下)?`, "gi")),
+    ...normalized.matchAll(new RegExp(`(?:如果|要是|提高到|提到|加到|改到|放宽到|调到|降到|升到|涨到|拉到|放到)\\s*${amountPattern}\\s*(?:元|块|人民币|rmb|cny)?\\s*(?:能买|也可以|可以|够|行|左右|上下)?`, "gi")),
   ];
   const explicit = [
     ...contextualMatches.map((match) => ({ value: Number(match[1]), index: match.index ?? 0 })),
     ...suffixedMatches.map((match) => ({ value: Number(match[1]), index: match.index ?? 0 })),
     ...conversationalMatches.map((match) => ({ value: Number(match[1]), index: match.index ?? 0 })),
+    ...rangeMatches.map((match) => ({ value: Number(match[2]), index: (match.index ?? 0) + match[0].length })),
     ...extractChineseBudgetMatches(normalized),
   ]
     .filter(({ value }) => Number.isFinite(value))
@@ -343,9 +382,7 @@ export function extractBudget(message: string) {
 
   if (explicit.length) return explicit.at(-1)?.value ?? null;
 
-  const segments = normalized.split(/[；;。!?！？]/).map((segment) => segment.trim()).filter(Boolean);
-  const last = segments.at(-1) ?? "";
-  return /^\d{2,6}(?:\.\d+)?$/.test(last) ? Number(last) : null;
+  return /^\d{2,6}(?:\.\d+)?$/.test(lastSegment) ? Number(lastSegment) : null;
 }
 
 function extractChineseBudgetMatches(text: string) {
@@ -416,10 +453,29 @@ function extractSize(text: string, department: Department | null, budget: number
 
   const value = standalone[1];
   if (budget !== null && Number(value) === budget) return null;
-  if (/^\d+$/.test(value) && isBudgetAmount(text, value)) return null;
-  if (/^\d+$/.test(value) && isTemperatureNumber(text, standalone, value)) return null;
+  if (/^\d+$/.test(value)) {
+    if (isBudgetAmount(text, value)) return null;
+    if (isTemperatureNumber(text, standalone, value)) return null;
+    if (isNonSizeNumericContext(text, standalone, value)) return null;
+    // 未显式写「尺码/码数/size」的裸数字，只认常见鞋码（35-48）或身高尺码（150-195），
+    // 防止「慢跑 10 公里」「700 蓬」「90% 鹅绒」「UPF 50+」误变成尺码把商品全筛光。
+    const numeric = Number(value);
+    const plausibleShoeOrHeight = (numeric >= 35 && numeric <= 48) || (numeric >= 150 && numeric <= 195);
+    if (!plausibleShoeOrHeight) return null;
+  }
 
   return value.toUpperCase();
+}
+
+function isNonSizeNumericContext(text: string, match: RegExpMatchArray, value: string) {
+  const start = (match.index ?? 0) + match[0].indexOf(value);
+  const after = text.slice(start + value.length, start + value.length + 6);
+  if (/^\s*(公里|km|米|m\b|克|g\b|kg|斤|%|蓬|小时|天|岁|升|l\b|ml|度|℃|°c|元|块|折|年|月|日|级|w\b|hz|fps|mah|nm|\+)/i.test(after)) {
+    return true;
+  }
+
+  const before = text.slice(Math.max(0, start - 6), start);
+  return /(海拔|upf|spf|满|第|重|约|跑)\s*$/i.test(before);
 }
 
 /**

@@ -58,7 +58,13 @@ export function detectAmbientNeed(message: string): AmbientNeed | null {
   return { location, timeHint }
 }
 
-const GENERIC_PLACES = new Set(['商场', '超市', '公司', '学校', '家里', '单位', '店里', '网上', '线下', '附近'])
+const GENERIC_PLACES = new Set([
+  '商场', '超市', '公司', '学校', '家里', '家中', '单位', '店里', '店内', '本店', '网上', '线下', '附近',
+  '办公室', '工位', '宿舍', '客厅', '卧室', '书房', '厨房', '阳台', '浴室', '卫生间', '室内', '室外', '户外',
+  '地铁', '高铁', '飞机', '车里', '车上', '健身房', '操场', '公园', '海边', '山上', '雪场',
+  '上班', '上学', '通勤', '出差', '跑步', '慢跑', '散步', '逛街', '运动', '健身', '徒步', '爬山', '露营', '滑雪',
+  '骑行', '游泳', '瑜伽', '旅游', '旅行', '自驾', '约会', '聚会', '面试', '出游',
+])
 
 export interface AmbientResolution {
   context: AmbientContext | null

@@ -407,8 +407,15 @@ onMounted(scrollToBottom)
   font-weight: 500;
   height: 2.25rem;
   line-height: 1;
+  outline: none;
   padding: 0 1rem;
   transition: background 0.18s ease, color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.quick-reply-chip:focus-visible {
+  box-shadow:
+    0 0 0 2px rgba(38, 89, 71, 0.24),
+    0 10px 24px rgba(130, 145, 160, 0.09);
 }
 
 .quick-reply-chip:hover:not(:disabled) {

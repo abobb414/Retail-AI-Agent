@@ -39,6 +39,7 @@ import {
   type IncomingMessage,
 } from '../utils/chatStream'
 import { runLegacyPipeline } from '../utils/legacyChatPipeline'
+import { checkChatRateLimit, isAllowedOrigin } from '../utils/rateLimit'
 
 interface ChatRequest {
   messages?: IncomingMessage[]
@@ -224,7 +225,7 @@ async function runCatalogGrounded(
       pipeline: 'catalog_grounded',
       status: 'clarify',
       stage: 'clarify_slots',
-      quick_replies: ['外套/冲锋衣', '跑鞋/运动鞋', '沙发/床具', '耳机/显示器'],
+      quick_replies: ['外套/冲锋衣', '跑鞋/运动鞋', '沙发/床具', '耳机/笔记本'],
       candidate_count: candidates.length,
       constraints_note: payload.constraints.note || undefined,
       ambient_note: ambient?.summary || undefined,
@@ -416,6 +417,19 @@ async function runCatalogGrounded(
 
 export default defineEventHandler(async (event) => {
   const config = useRuntimeConfig()
+
+  if (!isAllowedOrigin(event)) {
+    setResponseStatus(event, 403)
+    return { message: '不允许的跨域请求。' }
+  }
+
+  const rateLimit = checkChatRateLimit(event, Number(config.chatRateLimitPerMin ?? 20))
+  if (!rateLimit.allowed) {
+    setResponseStatus(event, 429)
+    setResponseHeader(event, 'Retry-After', String(rateLimit.retryAfterSec))
+    return { message: '提问有点频繁，歇几秒再问我吧。' }
+  }
+
   const body = await readBody<ChatRequest>(event).catch(() => null)
   const messages = sanitizeMessages(body?.messages)
   const excludedSkuIds = sanitizeExcludedSkuIds(body?.excluded_sku_ids)

@@ -131,11 +131,17 @@ async function postWorkerChat(
   workerChatUrl: string,
   resolveIp: string,
   payload: { message: string },
+  workerApiToken = '',
 ): Promise<WorkerChatResponse> {
+  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  if (workerApiToken) {
+    headers['x-worker-token'] = workerApiToken
+  }
+
   if (!resolveIp) {
     const response = await fetch(workerChatUrl, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers,
       body: JSON.stringify(payload),
     })
 
@@ -148,7 +154,7 @@ async function postWorkerChat(
     return JSON.parse(text)
   }
 
-  return await postWorkerChatWithResolvedIp(workerChatUrl, resolveIp, payload)
+  return await postWorkerChatWithResolvedIp(workerChatUrl, resolveIp, payload, workerApiToken)
 }
 
 /** resolveIp 非空时的替代传输路径（仅在 env 显式配置 WORKER_RESOLVE_IP 时启用）。 */
@@ -156,10 +162,19 @@ function postWorkerChatWithResolvedIp(
   workerChatUrl: string,
   resolveIp: string,
   payload: { message: string },
+  workerApiToken = '',
 ): Promise<WorkerChatResponse> {
   return new Promise((resolve, reject) => {
     const target = new URL(workerChatUrl)
     const body = JSON.stringify(payload)
+    const headers: Record<string, string | number> = {
+      host: target.host,
+      'content-type': 'application/json',
+      'content-length': Buffer.byteLength(body),
+    }
+    if (workerApiToken) {
+      headers['x-worker-token'] = workerApiToken
+    }
     const request = https.request(
       {
         protocol: target.protocol,
@@ -168,11 +183,7 @@ function postWorkerChatWithResolvedIp(
         path: `${target.pathname}${target.search}`,
         method: 'POST',
         servername: target.hostname,
-        headers: {
-          host: target.host,
-          'content-type': 'application/json',
-          'content-length': Buffer.byteLength(body),
-        },
+        headers,
         lookup: (_hostname, options, callback) => {
           if (typeof options === 'function') {
             options(null, resolveIp, 4)
@@ -324,6 +335,7 @@ async function runCatalogFallback(
       workerChatUrl,
       String(config.workerResolveIp || ''),
       { message: workerMessage },
+      String(config.workerApiToken || process.env.WORKER_API_TOKEN || '').trim(),
     )
 
     writeEvent(event, 'chunk', {

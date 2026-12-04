@@ -266,11 +266,18 @@ onMounted(() => {
 
 .showcase-tab {
   backdrop-filter: blur(18px);
+  outline: none;
+}
+
+.showcase-tab:focus-visible {
+  box-shadow:
+    0 0 0 2px rgba(38, 89, 71, 0.28),
+    0 10px 24px rgba(130, 145, 160, 0.09);
 }
 
 .showcase-tab-active {
   background: linear-gradient(180deg, rgba(242, 253, 247, 0.96), rgba(218, 243, 230, 0.88));
-  border: 0;
+  border: 1px solid rgba(255, 255, 255, 0.78);
   box-shadow:
     0 10px 24px rgba(126, 164, 148, 0.16),
     inset 0 1px 0 rgba(255, 255, 255, 0.72);
@@ -279,6 +286,13 @@ onMounted(() => {
 
 .quick-prompt {
   backdrop-filter: blur(18px);
+  outline: none;
+}
+
+.quick-prompt:focus-visible {
+  box-shadow:
+    0 0 0 2px rgba(38, 89, 71, 0.24),
+    0 10px 24px rgba(130, 145, 160, 0.09);
 }
 
 .new-chat-button {
@@ -287,6 +301,13 @@ onMounted(() => {
   box-shadow:
     0 12px 26px rgba(148, 163, 184, 0.12),
     inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  outline: none;
+}
+
+.new-chat-button:focus-visible {
+  box-shadow:
+    0 0 0 2px rgba(38, 89, 71, 0.24),
+    0 12px 26px rgba(148, 163, 184, 0.12);
 }
 
 /* ── Entrance animation ────────────────────────────── */

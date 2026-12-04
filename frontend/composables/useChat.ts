@@ -193,6 +193,10 @@ export function useChat() {
       })
 
       if (!response.ok) {
+        if (response.status === 429) {
+          assistantMessage.content = '提问有点频繁，歇几秒再问我吧。'
+          return
+        }
         throw new Error('顾问服务暂时不可用。')
       }
 
