@@ -435,26 +435,25 @@ watch(() => props.recommendation.image, () => {
   transform: translateY(-1px);
 }
 
-/* 参数格：等宽多列，细分隔线 */
+/* 参数格：与气泡同款暖白釉面微立体小卡，去掉冷灰边框和表格竖线 */
 .spec-grid {
-  background: rgba(248, 250, 252, 0.8);
-  border: 1px solid rgba(226, 232, 240, 0.65);
-  border-radius: 14px;
   display: grid;
-  overflow: hidden;
+  gap: 0.5rem;
 }
 
 .spec-cell {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(249, 246, 240, 0.72));
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  border-radius: 14px;
+  box-shadow:
+    0 4px 12px rgba(140, 152, 168, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
   min-width: 0;
-  padding: 0.55rem 0.75rem;
-}
-
-.spec-cell + .spec-cell {
-  border-left: 1px solid rgba(226, 232, 240, 0.75);
+  padding: 0.55rem 0.8rem;
 }
 
 .spec-label {
-  color: #94a3b8;
+  color: rgba(115, 126, 140, 0.82);
   font-size: 0.6875rem;
   line-height: 1.4;
 }
