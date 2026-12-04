@@ -269,11 +269,11 @@ onMounted(() => {
 }
 
 .showcase-tab-active {
-  background: linear-gradient(180deg, rgba(242, 253, 247, 0.96), rgba(218, 243, 230, 0.86));
-  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: linear-gradient(180deg, rgba(242, 253, 247, 0.96), rgba(218, 243, 230, 0.88));
+  border: 0;
   box-shadow:
-    0 10px 24px rgba(126, 164, 148, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.88);
+    0 10px 24px rgba(126, 164, 148, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
   color: #265947;
 }
 

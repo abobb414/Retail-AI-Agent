@@ -275,12 +275,12 @@ onMounted(scrollToBottom)
 }
 
 .user-bubble {
-  background: linear-gradient(180deg, rgba(243, 253, 247, 0.95), rgba(217, 243, 229, 0.82));
-  border: 1px solid rgba(255, 255, 255, 0.65);
+  background: linear-gradient(180deg, rgba(243, 253, 247, 0.96), rgba(217, 243, 229, 0.86));
+  border: 0;
   box-shadow:
-    0 16px 36px rgba(126, 164, 148, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.85),
-    inset 0 -1px 2px rgba(132, 192, 164, 0.12);
+    0 14px 32px rgba(126, 164, 148, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    inset 0 -1px 2px rgba(132, 192, 164, 0.14);
 }
 
 .ai-avatar {
@@ -291,12 +291,12 @@ onMounted(scrollToBottom)
 }
 
 .user-avatar {
-  background: linear-gradient(180deg, rgba(242, 252, 246, 0.96), rgba(214, 241, 228, 0.86));
-  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: linear-gradient(180deg, rgba(242, 252, 246, 0.96), rgba(214, 241, 228, 0.88));
+  border: 0;
   border-radius: 9999px;
   box-shadow:
-    0 10px 26px rgba(126, 164, 148, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+    0 10px 24px rgba(126, 164, 148, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.68);
 }
 
 /* 头像：单色线稿走 CSS mask，颜色由 CSS 给（不把黑色原封不动贴上去） */
@@ -412,10 +412,11 @@ onMounted(scrollToBottom)
 }
 
 .quick-reply-chip:hover:not(:disabled) {
-  background: linear-gradient(180deg, rgba(242, 253, 247, 0.96), rgba(218, 243, 230, 0.86));
+  background: linear-gradient(180deg, rgba(242, 253, 247, 0.96), rgba(218, 243, 230, 0.88));
+  border-color: transparent;
   box-shadow:
-    0 12px 26px rgba(126, 164, 148, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    0 12px 26px rgba(126, 164, 148, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
   color: #265947;
   transform: translateY(-1px);
 }

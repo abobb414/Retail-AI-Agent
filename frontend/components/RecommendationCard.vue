@@ -409,15 +409,15 @@ watch(() => props.recommendation.image, () => {
   color: #047857;
 }
 
-/* 主行动：与页面所有胶囊同高 36px */
+/* 主行动：与页面所有胶囊同高 36px，无外白边 */
 .cta-pill {
   align-items: center;
-  background: linear-gradient(180deg, rgba(242, 253, 247, 0.98), rgba(214, 242, 227, 0.9));
-  border: 1px solid rgba(255, 255, 255, 0.8);
+  background: linear-gradient(180deg, rgba(242, 253, 247, 0.98), rgba(214, 242, 227, 0.92));
+  border: 0;
   border-radius: 9999px;
   box-shadow:
-    0 8px 18px rgba(126, 164, 148, 0.16),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    0 8px 18px rgba(126, 164, 148, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
   color: #1f5140;
   display: inline-flex;
   flex: none;
@@ -430,8 +430,8 @@ watch(() => props.recommendation.image, () => {
 
 .cta-pill:hover {
   box-shadow:
-    0 10px 22px rgba(126, 164, 148, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    0 10px 22px rgba(126, 164, 148, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82);
   transform: translateY(-1px);
 }
 
