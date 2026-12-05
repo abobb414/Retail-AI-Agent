@@ -49,7 +49,7 @@ const PRODUCT_TYPE_ALIASES: Array<{ type: string; department: Department; aliase
   { type: "phone", department: "digital", aliases: ["手机", "智能手机", "iphone", "smartphone"] },
   { type: "tablet", department: "digital", aliases: ["平板", "平板电脑", "ipad", "tablet"] },
   { type: "computer", department: "digital", aliases: ["笔记本电脑", "轻薄办公本", "轻薄本", "办公本", "游戏本", "超极本", "笔记本", "电脑", "台式机", "一体机", "工作站", "macbook", "matebook", "thinkpad", "laptop"] },
-  { type: "monitor", department: "digital", aliases: ["显示器", "monitor"] },
+  { type: "monitor", department: "digital", aliases: ["电脑屏幕", "独立显示器", "外接显示器", "办公显示器", "电竞显示器", "曲面显示器", "显示器", "显示屏", "外接屏", "屏幕", "monitor"] },
   { type: "audio", department: "digital", aliases: ["耳机", "耳塞", "音箱", "音响", "buds", "headphone", "speaker"] },
   { type: "television", department: "digital", aliases: ["电视", "智能电视", "smart tv", "qled电视", "oled电视", "qled"] },
   { type: "storage_device", department: "digital", aliases: ["存储卡", "内存卡", "固态硬盘", "ssd", "硬盘"] },
